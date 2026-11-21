@@ -18,6 +18,9 @@ import { repartoDeItem } from '../medios_de_pago.js';
 // Los renglones fraccionados llegan con el nombre decorado y no cruzan contra
 // el catálogo si se los busca tal cual.
 import { buscarPorNombre } from '../nombre_item.js';
+// Lecturas y escrituras por la REST de Firestore: el SDK encola todo detrás de
+// los listeners grandes y el cierre quedaba en "Calculando..." minutos.
+import { consultarRest, escribirLote } from '../tienda_espejo.js';
 
 export async function renderCierres(container, db) {
   // Shell vacío al toque: mismo esqueleto que la pantalla final, para que no
@@ -900,23 +903,24 @@ export function openCerrarCajaModal(db, ctx, onDone) {
       const nowTs = Timestamp.fromDate(nowDate);
       const sessionId = nowDate.toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
 
-      // 1. Calcular y escribir todos los stats al doc cierres_caja/{id}
+      // Los stats en cierres_caja/{id} y caja_activa/current cerrada van en el
+      // mismo commit: o queda cerrada con sus totales, o no cambia nada. El
+      // cambio en caja_activa dispara los listeners de las PCs, que con la
+      // caja abierta local también mergean su reporte.
       await calcularYMergearStatsCaja(db, registerId, {
         monto_inicial, cajero, retiros, total_retiros,
         fecha_cierre: nowTs, session_id: sessionId,
         pendiente_conteo: true, cerrado_desde: 'web', updated_at: nowIso,
-      });
-
-      // 2. Marcar caja_activa/current como cerrada → dispara listeners desktop.
-      //    Las PCs con la caja abierta local también van a mergear su reporte,
-      //    pero los stats principales ya están escritos por la web.
-      await setDoc(doc(db, 'caja_activa', 'current'), {
-        status:      'closed',
-        id:          Number(registerId),
-        register_id: Number(registerId),
-        session_id:  sessionId,
-        updated_at:  nowIso,
-      }, { merge: true });
+      }, [{
+        tipo: 'actualizar', col: 'caja_activa', id: 'current', crearSiFalta: true,
+        datos: {
+          status:      'closed',
+          id:          Number(registerId),
+          register_id: Number(registerId),
+          session_id:  sessionId,
+          updated_at:  nowIso,
+        },
+      }]);
 
       close();
       if (typeof onDone === 'function') onDone();
@@ -930,16 +934,14 @@ export function openCerrarCajaModal(db, ctx, onDone) {
 // ─── Helper: calcular stats desde ventas + ventas_por_dia y mergear ───────
 // Usado al cerrar caja desde web Y al recalcular un cierre con stats vacíos.
 // extras: campos extra a mergear al doc (fecha_cierre, pendiente_conteo, etc.)
-async function calcularYMergearStatsCaja(db, registerId, extras = {}) {
+// extrasEscrituras: más escrituras para el mismo commit (cerrar caja_activa).
+async function calcularYMergearStatsCaja(db, registerId, extras = {}, extrasEscrituras = []) {
   // ── Items de la caja desde `ventas_por_dia` ──
   // Antes leíamos `ventas` con limit(500): para una caja vieja (fuera de las
   // 500 más recientes) los stats salían 0 → cierre con 0 ventas falso.
   // Ahora vamos directo a `ventas_por_dia` filtrando por cash_register_id —
   // es la fuente con atribución correcta y sin limit artificial.
-  const itemsSnap = await getDocs(query(
-    collection(db, 'ventas_por_dia'),
-    where('cash_register_id', '==', Number(registerId))
-  ));
+  const renglones = await renglonesDeLaCaja(db, Number(registerId));
 
   let total_efectivo = 0, total_transferencia = 0;
   const ventasEf = new Set();
@@ -947,8 +949,8 @@ async function calcularYMergearStatsCaja(db, registerId, extras = {}) {
   const ventas   = new Set();
   const productosMap = {};
   let lastItemDt = null;
-  for (const d of itemsSnap.docs) {
-    const it = d.data();
+  for (const d of renglones) {
+    const it = d.datos;
     if (it.deleted === true) continue;
     if (isItemVarios2(it)) continue;
     const subtotal = Number(it.subtotal || 0);
@@ -1006,7 +1008,7 @@ async function calcularYMergearStatsCaja(db, registerId, extras = {}) {
   }
 
   // Mergear todos los campos calculados + cualquier extra que vino del caller
-  await setDoc(doc(db, 'cierres_caja', String(registerId)), {
+  const stats = {
     register_id:               Number(registerId),
     monto_inicial:             monto_inicial,
     monto_esperado:            monto_esperado,
@@ -1021,9 +1023,28 @@ async function calcularYMergearStatsCaja(db, registerId, extras = {}) {
     productos_vendidos:        productos_vendidos,
     cajero:                    extras.cajero || '',
     ...finalExtras,
-  }, { merge: true });
+  };
+  // `actualizar` con crearSiFalta = setDoc con merge sobre estos campos.
+  await escribirLote(db, [
+    { tipo: 'actualizar', col: 'cierres_caja', id: String(registerId), crearSiFalta: true, datos: stats },
+    ...extrasEscrituras,
+  ]);
 
   return { total_ventas, total_efectivo, total_transferencia, total_transacciones };
+}
+
+// Los renglones de una caja como [{id, datos}]. Primero por REST, que no hace
+// cola detrás de los listeners del SDK; si la REST no responde, por el SDK.
+async function renglonesDeLaCaja(db, registerId) {
+  const porRest = await consultarRest({
+    coleccion: 'ventas_por_dia', donde: { cash_register_id: registerId }, conSesion: true,
+  });
+  if (porRest !== null) return porRest;
+  const snap = await getDocs(query(
+    collection(db, 'ventas_por_dia'),
+    where('cash_register_id', '==', registerId)
+  ));
+  return snap.docs.map(d => ({ id: d.id, datos: d.data() }));
 }
 
 // ─── Modal: Abrir caja desde web ──────────────────────────────────────────
