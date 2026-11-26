@@ -2481,7 +2481,7 @@ function paintAjustes() {
       </button>
     </div>
     <div class="cc-ajustes-hint">La rentabilidad efectiva es la mayor entre el monto fijo y el piso % de los ingresos del mes.</div>
-    <div class="cc-ajustes-hint">El día que se refresca el cuaderno, lo anotado antes de ese día que sigue faltando se desmarca solo y vuelve a su lugar en la lista. Lo que anotes ese mismo día o después queda marcado para el viaje que viene.</div>
+    <div class="cc-ajustes-hint">El día que se refresca el cuaderno, lo anotado o puesto en espera antes de ese día que sigue faltando se desmarca solo y vuelve a su lugar en la lista (y lo que estaba en espera vuelve a contar en el presupuesto). Lo que marques ese mismo día o después queda como está hasta la semana que viene.</div>
     <div class="cc-ajustes-hint">La cobertura objetivo es hasta dónde mirás para adelante: con ${COBERTURA_DEFAULT} días, lo que tenga stock para más que eso no urge todavía. Subila para comprar con más anticipación (lo que más se vende sube en la lista y las cantidades sugeridas crecen); bajala para viajes más chicos y más seguidos.</div>`;
 }
 
