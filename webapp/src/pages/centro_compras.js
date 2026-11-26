@@ -1144,8 +1144,10 @@ async function toggleAnotado(i) {
 // naranja, y deja de contar en el presupuesto: la plata pasa a lo que sigue.
 // Es una marca distinta de la del cuaderno: anotado = lo voy a comprar; en
 // espera = no lo puedo comprar todavía. Una saca a la otra.
-// Se va sola cuando se registra la compra o cuando el producto sale de la lista
-// porque volvió a entrar stock.
+// Se va sola cuando se registra la compra, cuando el producto sale de la lista
+// porque volvió a entrar stock, o el día del refresco semanal (lunes por
+// defecto): lo pausado antes de ese día vuelve a la lista para revisarlo de
+// nuevo con el proveedor (pedido del 25/11/2026).
 async function toggleEnEspera(i) {
   const s = _state;
   const r = s.rows[i];
@@ -1225,8 +1227,8 @@ function limpiarAnotadosViejos() {
 }
 
 // ── Refresco semanal del cuaderno ─────────────────────────────────────────────
-// Lo anotado antes del día de refresco que sigue faltando se desmarca y vuelve a
-// su lugar en la lista (ver `cuaderno_refresco.js`). Se hace en una transacción
+// Lo anotado o en espera desde antes del día de refresco que sigue faltando se
+// desmarca y vuelve a su lugar en la lista (ver `cuaderno_refresco.js`). Se hace en una transacción
 // contra el documento recién leído: con varias PCs abiertas el lunes, la
 // primera lo hace y las demás ven que ya está, y una marca puesta hoy en otra
 // pestaña no se pierde por una copia vieja de la config.
@@ -1241,7 +1243,7 @@ async function refrescarCuadernoSemanal(intento = 0) {
   const hoy = hoyAR();
   const enLista = new Set(s.rows.filter(r => !r.registrado).map(keyAnotado));
   const local = planRefrescoCuaderno({
-    anotados: s.comprasCfg.anotados, enLista, hoyYmd: hoy,
+    anotados: s.comprasCfg.anotados, enEspera: s.comprasCfg.en_espera, enLista, hoyYmd: hoy,
     dia: diaDeRefresco(s.comprasCfg), refrescadoHasta: s.comprasCfg.cuaderno_refrescado,
   });
   if (!local.corte) return;
@@ -1252,20 +1254,32 @@ async function refrescarCuadernoSemanal(intento = 0) {
       const snap = await tx.get(ref);
       const actual = snap.exists() ? (snap.data() || {}) : {};
       const plan = planRefrescoCuaderno({
-        anotados: actual.anotados, enLista, hoyYmd: hoy,
+        anotados: actual.anotados, enEspera: actual.en_espera, enLista, hoyYmd: hoy,
         dia: diaDeRefresco(actual), refrescadoHasta: actual.cuaderno_refrescado,
       });
       if (!plan.corte) return actual;   // otra PC ya lo hizo esta semana
       const borrar = {};
       for (const k of Object.keys(plan.desmarcar)) borrar[k] = deleteField();
-      const registro = { corte: plan.corte, cuando: new Date().toISOString(), claves: plan.desmarcar, visto: false };
-      tx.set(ref, {
+      const borrarEspera = {};
+      for (const k of Object.keys(plan.despausar)) borrarEspera[k] = deleteField();
+      const registro = {
+        corte: plan.corte, cuando: new Date().toISOString(),
+        claves: plan.desmarcar, esperas: plan.despausar, visto: false,
+      };
+      const cambios = {
         anotados: borrar, cuaderno_refrescado: plan.corte, cuaderno_desmarcados: registro,
         updatedAt: serverTimestamp(),
-      }, { merge: true });
+      };
+      if (Object.keys(borrarEspera).length) cambios.en_espera = borrarEspera;
+      tx.set(ref, cambios, { merge: true });
       const anotados = { ...(actual.anotados || {}) };
       for (const k of Object.keys(plan.desmarcar)) delete anotados[k];
-      return { ...actual, anotados, cuaderno_refrescado: plan.corte, cuaderno_desmarcados: registro };
+      const enEspera = { ...(actual.en_espera || {}) };
+      for (const k of Object.keys(plan.despausar)) delete enEspera[k];
+      return {
+        ...actual, anotados, en_espera: enEspera,
+        cuaderno_refrescado: plan.corte, cuaderno_desmarcados: registro,
+      };
     });
   } catch (e) {
     console.warn('[centro_compras] refrescar el cuaderno:', e);
@@ -1285,12 +1299,24 @@ function aplicarMarcasDelCuaderno(cfg) {
   s.comprasCfg = {
     ...s.comprasCfg,
     anotados: cfg.anotados || {},
+    en_espera: cfg.en_espera || {},
     cuaderno_refrescado: cfg.cuaderno_refrescado,
     cuaderno_desmarcados: cfg.cuaderno_desmarcados,
   };
-  for (const r of s.rows) r.anotado = r.enEspera ? null : ((s.comprasCfg.anotados || {})[keyAnotado(r)] || null);
-  paintTable();
-  paintResumen();
+  let cambioEspera = false;
+  for (const r of s.rows) {
+    const k = keyAnotado(r);
+    const espera = r.registrado ? r.enEspera : (s.comprasCfg.en_espera[k] || null);
+    if (espera !== r.enEspera) {
+      cambioEspera = true;
+      r.enEspera = espera;
+      if (espera) r.checked = false;
+    }
+    r.anotado = r.enEspera ? null : (s.comprasCfg.anotados[k] || null);
+  }
+  // Lo que sale de la espera vuelve a contar en el presupuesto (y al revés).
+  if (cambioEspera) reasignarPresupuesto();
+  else { paintTable(); paintResumen(); }
   paintAvisoCuaderno();
 }
 
@@ -1300,12 +1326,34 @@ function aplicarMarcasDelCuaderno(cfg) {
 function registroRefrescoVigente() {
   const s = _state;
   const reg = s.comprasCfg.cuaderno_desmarcados;
-  if (!reg || reg.visto || !reg.claves) return null;
-  const n = Object.keys(reg.claves).length;
-  if (!n) return null;
+  if (!reg || reg.visto) return null;
+  const nAnotados = Object.keys(reg.claves || {}).length;
+  const nEspera = Object.keys(reg.esperas || {}).length;
+  if (!nAnotados && !nEspera) return null;
   const dia = diaDeRefresco(s.comprasCfg);
   if (dia === SIN_REFRESCO || reg.corte !== ultimoDiaDeRefresco(hoyAR(), dia)) return null;
-  return { ...reg, n };
+  return { ...reg, nAnotados, nEspera };
+}
+
+// "Hoy volvieron a la lista 2 productos que estaban anotados en el cuaderno y
+// 1 que estaba en espera del proveedor. Siguen faltando: ..."
+function textoAvisoRefresco(cuando, nAnotados, nEspera) {
+  const total = nAnotados + nEspera;
+  const partes = [];
+  if (nAnotados) {
+    partes.push(`<b>${fmt(nAnotados, 0)}</b> ${nAnotados === 1
+      ? 'producto que estaba anotado en el cuaderno'
+      : 'productos que estaban anotados en el cuaderno'}`);
+  }
+  if (nEspera) {
+    const que = nEspera === 1 ? 'que estaba en espera del proveedor' : 'que estaban en espera del proveedor';
+    partes.push(`<b>${fmt(nEspera, 0)}</b> ${nAnotados ? '' : (nEspera === 1 ? 'producto ' : 'productos ')}${que}`);
+  }
+  const uno = total === 1;
+  const vuelve = uno ? 'volvió' : 'volvieron';
+  const sigue = uno ? 'Sigue faltando: está' : 'Siguen faltando: están';
+  const plata = nEspera ? ` y ${uno ? 'cuenta' : 'cuentan'} otra vez en el presupuesto` : '';
+  return `${esc(cuando)} ${vuelve} a la lista ${partes.join(' y ')}. ${sigue} otra vez en su lugar según la urgencia${plata}.`;
 }
 
 function paintAvisoCuaderno() {
@@ -1316,12 +1364,10 @@ function paintAvisoCuaderno() {
   const cuando = reg.corte === hoyAR() ? 'Hoy' : textoCorte(reg.corte).replace(/^el /, 'El ');
   el.innerHTML = `<div class="cc-warn cc-warn-cuaderno" role="status">
     <span class="material-icons">autorenew</span>
-    <div class="cc-warn-txt">${esc(cuando)} volvieron a la lista <b>${fmt(reg.n, 0)}</b>
-      ${reg.n === 1 ? 'producto que estaba anotado en el cuaderno y sigue' : 'productos que estaban anotados en el cuaderno y siguen'}
-      faltando. Están otra vez en su lugar según la urgencia.</div>
+    <div class="cc-warn-txt">${textoAvisoRefresco(cuando, reg.nAnotados, reg.nEspera)}</div>
     <div class="cc-warn-acc">
       <button type="button" class="cc-btn-ghost" data-action="cuaderno-deshacer"
-        title="Volver a marcar como anotado todo lo que se desmarcó">Volver a marcarlos</button>
+        title="Dejar cada producto como estaba antes del refresco: anotado en el cuaderno o en espera">Volver a marcarlos</button>
       <button type="button" class="cc-btn-ghost" data-action="cuaderno-visto">Entendido</button>
     </div>
   </div>`;
@@ -1331,20 +1377,28 @@ async function deshacerRefrescoCuaderno() {
   const s = _state;
   const reg = registroRefrescoVigente();
   if (!reg) return;
-  // Lo que alguien volvió a anotar después del refresco queda con su fecha nueva.
+  // Lo que alguien volvió a marcar después del refresco (anotado o en espera)
+  // queda como lo dejó, con su fecha nueva.
   const actuales = s.comprasCfg.anotados || {};
+  const esperaActual = s.comprasCfg.en_espera || {};
+  const marcado = k => !!(actuales[k] || esperaActual[k]);
   const vuelta = {};
-  for (const [k, f] of Object.entries(reg.claves)) if (!actuales[k]) vuelta[k] = f;
+  for (const [k, f] of Object.entries(reg.claves || {})) if (!marcado(k)) vuelta[k] = f;
+  const vueltaEspera = {};
+  for (const [k, f] of Object.entries(reg.esperas || {})) if (!marcado(k)) vueltaEspera[k] = f;
   const anotados = { ...actuales, ...vuelta };
+  const enEspera = { ...esperaActual, ...vueltaEspera };
   const registro = { ...s.comprasCfg.cuaderno_desmarcados, visto: true, deshecho: true };
+  const cambios = { anotados: vuelta, cuaderno_desmarcados: { visto: true, deshecho: true } };
+  if (Object.keys(vueltaEspera).length) cambios.en_espera = vueltaEspera;
   try {
-    await saveComprasConfig(_db, { anotados: vuelta, cuaderno_desmarcados: { visto: true, deshecho: true } });
+    await saveComprasConfig(_db, cambios);
   } catch (e) {
     console.warn('[centro_compras] deshacer el refresco del cuaderno:', e);
     await alertDialog({ title: 'No se pudo', message: 'Revisá la conexión e intentá de nuevo.', type: 'error' });
     return;
   }
-  aplicarMarcasDelCuaderno({ ...s.comprasCfg, anotados, cuaderno_desmarcados: registro });
+  aplicarMarcasDelCuaderno({ ...s.comprasCfg, anotados, en_espera: enEspera, cuaderno_desmarcados: registro });
 }
 
 async function cerrarAvisoCuaderno() {
@@ -1484,7 +1538,7 @@ function pageHtml() {
             <span class="material-icons">close</span>
           </button>
         </div>
-        <span class="cc-hint">Del más urgente al que puede esperar: pesa más lo que se vende todas las semanas que una venta grande suelta, y nunca se olvida de lo que está sin stock o bajo el mínimo ·Registrar descuenta el presupuesto, no el stock · La lapicera marca lo que ya está en el cuaderno · La pausa deja en espera lo que el proveedor no tiene.</span>
+        <span class="cc-hint">Del más urgente al que puede esperar: pesa más lo que se vende todas las semanas que una venta grande suelta, y nunca se olvida de lo que está sin stock o bajo el mínimo · Registrar descuenta el presupuesto, no el stock · La lapicera marca lo que ya está en el cuaderno · La pausa deja en espera lo que el proveedor no tiene${cuandoSeRefresca() ? ` · Lo anotado y lo pausado vuelven solos a la lista ${cuandoSeRefresca()}` : ''}.</span>
       </div>
       <div class="cc-filtros" id="cc-filtros">
         <span class="material-icons cc-filtros-ico" title="Los filtros se combinan entre sí y con la lupa">filter_list</span>
@@ -2251,7 +2305,7 @@ function rowHtml(r, i, esContinuacion) {
   // En espera: el proveedor no lo tiene. Chip con la fecha desde que se espera
   // + botón para prender o sacar la marca.
   const fEsp = pausado ? `${r.enEspera.slice(8, 10)}/${r.enEspera.slice(5, 7)}` : '';
-  if (pausado) chip += `<span class="cc-chip cc-chip-pausa" title="En espera desde el ${fEsp}: el proveedor no lo tiene. No cuenta en el presupuesto. Sacale la marca cuando vuelva a conseguirse; si entra stock, sale sola de la lista.">en espera desde ${fEsp}</span>`;
+  if (pausado) chip += `<span class="cc-chip cc-chip-pausa" title="En espera desde el ${fEsp}: el proveedor no lo tiene. No cuenta en el presupuesto. Sacale la marca cuando vuelva a conseguirse; si entra stock, sale sola de la lista${refresca ? `; si sigue faltando, ${refresca} vuelve sola a la lista para revisarlo de nuevo con el proveedor` : ''}.">en espera desde ${fEsp}</span>`;
   const btnEspera = r.registrado ? '' :
     `<button type="button" class="cc-anotar cc-btn-pausa${pausado ? ' is-on' : ''}" data-action="en-espera" data-idx="${i}"
        title="${pausado ? 'Volver a la lista: el proveedor ya lo tiene' : 'Poner en espera: el proveedor no lo tiene o no hay stock. Baja al fondo y deja de contar en el presupuesto'}">
@@ -2413,7 +2467,7 @@ function paintAjustes() {
         <input id="cc-aj-cob" type="text" inputmode="numeric" value="${c.cobertura_dias_objetivo != null ? c.cobertura_dias_objetivo : COBERTURA_DEFAULT}" placeholder="${COBERTURA_DEFAULT}" />
       </div>
       <div class="cc-reg-field">
-        <label for="cc-aj-cuaderno">El cuaderno se refresca</label>
+        <label for="cc-aj-cuaderno" title="Ese día, lo anotado en el cuaderno y lo que está en espera del proveedor desde antes vuelven solos a la lista">El cuaderno y la pausa se refrescan</label>
         <select id="cc-aj-cuaderno">
           ${[1, 2, 3, 4, 5, 6, 0].map(d => `<option value="${d}"${diaDeRefresco(c) === d ? ' selected' : ''}>${d === 0 || d === 6 ? `Los ${DIAS_SEMANA[d]}s` : `Los ${DIAS_SEMANA[d]}`}</option>`).join('')}
           <option value="${SIN_REFRESCO}"${diaDeRefresco(c) === SIN_REFRESCO ? ' selected' : ''}>Nunca</option>

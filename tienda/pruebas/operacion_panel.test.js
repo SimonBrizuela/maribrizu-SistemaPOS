@@ -909,7 +909,13 @@ describe('Centro de Compras: en espera del proveedor', () => {
   });
 
   it('lo guardado en otra PC se ve al abrir', async () => {
-    datos.porColeccion.control_config = [{ __id: 'compras', en_espera: { b: '2026-11-10' } }];
+    // Con el refresco de esta semana ya hecho: si no, la pausa del 10/11 se
+    // despausaría sola (ver "el cuaderno se refresca una vez por semana").
+    const { ultimoDiaDeRefresco } = await import('../../webapp/src/cuaderno_refresco.js');
+    const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
+    datos.porColeccion.control_config = [{
+      __id: 'compras', en_espera: { b: '2026-11-10' }, cuaderno_refrescado: ultimoDiaDeRefresco(hoy, 1),
+    }];
     await montar('centro_compras', 'renderCentroCompras');
     expect(enPantalla().at(-1)).toBe('BBB SEGUNDO');
     expect(fila('BBB SEGUNDO').querySelector('.cc-chip-pausa').textContent).toContain('10/11');
@@ -959,7 +965,7 @@ describe('Centro de Compras: el cuaderno se refresca una vez por semana', () => 
     expect(w.datos.cuaderno_desmarcados.claves).toEqual({ a: menos(lunes, 5) });
     expect(w.opciones?.merge).toBe(true);
     const aviso = document.querySelector('.cc-warn-cuaderno');
-    expect(aviso.textContent.replace(/\s+/g, ' ')).toContain('volvieron a la lista 1 producto que estaba anotado');
+    expect(aviso.textContent.replace(/\s+/g, ' ')).toContain('volvió a la lista 1 producto que estaba anotado en el cuaderno. Sigue faltando');
   });
 
   it('si arranca sin conexión, reintenta solo y corrige la pantalla', async () => {
@@ -1036,6 +1042,149 @@ describe('Centro de Compras: el cuaderno se refresca una vez por semana', () => 
     expect(w, 'guardó el miércoles').toBeTruthy();
     const { ultimoDiaDeRefresco } = await import('../../webapp/src/cuaderno_refresco.js');
     expect(w.datos.cuaderno_refrescado).toBe(ultimoDiaDeRefresco(hoyYmd(), 3));
+  });
+});
+
+describe('Centro de Compras: lo que está en espera también se despausa el lunes', () => {
+  // Pedido del dueño (25/11/2026): lo que puso en pausa porque el proveedor no
+  // lo tenía, que vuelva solo a la lista los lunes, igual que lo anotado en el
+  // cuaderno, para revisarlo de nuevo con el proveedor.
+  const hoyYmd = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
+  const menos = (ymd, n) => new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10) - n))
+    .toISOString().slice(0, 10);
+  let lunes;
+  const prod = (id, nombre, extra) => ({
+    __id: id, doc_id: id, id, nombre, codigo: id.toUpperCase(), rubro: 'LIBRERIA',
+    precio_venta: 1000, costo: 500, stock: 0, stock_min: 5, estado: 'activo', ...extra,
+  });
+
+  beforeEach(async () => {
+    const { ultimoDiaDeRefresco } = await import('../../webapp/src/cuaderno_refresco.js');
+    lunes = ultimoDiaDeRefresco(hoyYmd(), 1);
+    datos.porColeccion.catalogo = [
+      prod('a', 'AAA ANOTADO VIEJO', { stock_min: 50 }),
+      prod('p', 'BBB PAUSADO VIEJO', { stock_min: 45 }),
+      prod('q', 'CCC PAUSADO ESTA SEMANA', { stock_min: 40 }),
+      prod('c', 'DDD SIN MARCA', { stock_min: 30 }),
+    ];
+    datos.porColeccion.ventas_por_dia = [];
+    datos.porColeccion.control_config = [{
+      __id: 'compras',
+      anotados: { a: menos(lunes, 4) },
+      en_espera: { p: menos(lunes, 6), q: lunes },
+    }];
+  });
+
+  const filas = () => [...document.querySelectorAll('#cc-tbody tr[data-idx]')];
+  const nombreDe = tr => (tr.querySelector('.cc-prod-btn')?.firstChild?.textContent || '').trim();
+  const fila = (nombre) => filas().find(tr => nombreDe(tr) === nombre);
+  const pausadas = () => filas().filter(tr => tr.classList.contains('cc-row-pausa')).map(nombreDe);
+  const marcadas = () => filas().filter(tr => tr.classList.contains('cc-row-anotado')).map(nombreDe);
+  const escrituraRefresco = () => datos.escrituras.find(e => e.tipo === 'tx-set' && e.datos?.cuaderno_refrescado);
+  const listo = async () => { for (let i = 0; i < 20; i++) await esperar(); };
+
+  it('lo pausado antes del lunes vuelve a la lista y al presupuesto; lo de esta semana sigue en espera', async () => {
+    await montar('centro_compras', 'renderCentroCompras');
+    await listo();
+    expect(pausadas()).toEqual(['CCC PAUSADO ESTA SEMANA']);
+    expect(marcadas()).toEqual([]);
+    const vuelta = fila('BBB PAUSADO VIEJO');
+    expect(vuelta.querySelector('.cc-chip-pausa'), 'sin el chip de espera').toBeNull();
+    expect(vuelta.querySelector('.cc-check'), 'se puede tildar para comprar otra vez').toBeTruthy();
+    expect(document.querySelector('.cc-cutoff-pausa').textContent).toContain('(1)');
+    // Vuelve a su lugar por urgencia, no al fondo.
+    expect(filas().map(nombreDe)).toEqual([
+      'AAA ANOTADO VIEJO', 'BBB PAUSADO VIEJO', 'DDD SIN MARCA', 'CCC PAUSADO ESTA SEMANA',
+    ]);
+
+    const w = escrituraRefresco();
+    expect(w.datos.cuaderno_refrescado).toBe(lunes);
+    expect(w.datos.en_espera.p?._borrar, 'se borra la pausa vieja').toBe(true);
+    expect('q' in w.datos.en_espera, 'la de esta semana no se toca').toBe(false);
+    expect(w.datos.cuaderno_desmarcados.esperas).toEqual({ p: menos(lunes, 6) });
+    expect(w.datos.cuaderno_desmarcados.claves).toEqual({ a: menos(lunes, 4) });
+    expect(w.opciones?.merge).toBe(true);
+
+    const aviso = document.querySelector('.cc-warn-cuaderno').textContent.replace(/\s+/g, ' ');
+    expect(aviso).toContain('volvieron a la lista 1 producto que estaba anotado en el cuaderno y 1 que estaba en espera del proveedor');
+    expect(aviso).toContain('cuentan otra vez en el presupuesto');
+  });
+
+  it('con solo pausas, el aviso habla de la espera', async () => {
+    datos.porColeccion.control_config[0].anotados = {};
+    await montar('centro_compras', 'renderCentroCompras');
+    await listo();
+    const aviso = document.querySelector('.cc-warn-cuaderno').textContent.replace(/\s+/g, ' ');
+    expect(aviso).toContain('volvió a la lista 1 producto que estaba en espera del proveedor');
+    expect(aviso).toContain('cuenta otra vez en el presupuesto');
+    expect(escrituraRefresco().datos.anotados).toEqual({});
+  });
+
+  it('sin pausas viejas no toca la espera', async () => {
+    datos.porColeccion.control_config[0].en_espera = { q: lunes };
+    await montar('centro_compras', 'renderCentroCompras');
+    await listo();
+    expect('en_espera' in escrituraRefresco().datos, 'no escribe la espera si no hay nada que sacar').toBe(false);
+    expect(pausadas()).toEqual(['CCC PAUSADO ESTA SEMANA']);
+  });
+
+  it('una vez hecho esta semana no despausa nada', async () => {
+    datos.porColeccion.control_config[0].cuaderno_refrescado = lunes;
+    await montar('centro_compras', 'renderCentroCompras');
+    await listo();
+    expect(escrituraRefresco()).toBeUndefined();
+    expect(pausadas().sort()).toEqual(['BBB PAUSADO VIEJO', 'CCC PAUSADO ESTA SEMANA']);
+    expect(document.querySelector('.cc-warn-cuaderno')).toBeNull();
+  });
+
+  it('con "Nunca" en Ajustes la pausa queda', async () => {
+    datos.porColeccion.control_config[0].cuaderno_refresco_dia = -1;
+    await montar('centro_compras', 'renderCentroCompras');
+    await listo();
+    expect(escrituraRefresco()).toBeUndefined();
+    expect(pausadas().sort()).toEqual(['BBB PAUSADO VIEJO', 'CCC PAUSADO ESTA SEMANA']);
+  });
+
+  it('"Volver a marcarlos" vuelve a poner en espera lo despausado', async () => {
+    await montar('centro_compras', 'renderCentroCompras');
+    await listo();
+    datos.escrituras.length = 0;
+    document.querySelector('[data-action="cuaderno-deshacer"]').click();
+    await listo();
+    expect(pausadas().sort()).toEqual(['BBB PAUSADO VIEJO', 'CCC PAUSADO ESTA SEMANA']);
+    expect(marcadas()).toEqual(['AAA ANOTADO VIEJO']);
+    expect(fila('BBB PAUSADO VIEJO').querySelector('.cc-check'), 'en espera no se tilda').toBeNull();
+    const w = datos.escrituras.find(e => e.datos?.cuaderno_desmarcados);
+    expect(w.datos.en_espera).toEqual({ p: menos(lunes, 6) });
+    expect(w.datos.anotados).toEqual({ a: menos(lunes, 4) });
+    expect(document.querySelector('.cc-warn-cuaderno')).toBeNull();
+  });
+
+  it('"Volver a marcarlos" respeta lo que se marcó distinto después', async () => {
+    await montar('centro_compras', 'renderCentroCompras');
+    await listo();
+    // Después del refresco lo despausado se anota en el cuaderno: ya se consiguió.
+    const tr = fila('BBB PAUSADO VIEJO');
+    tr.querySelector('[data-action="anotar"]').click();
+    for (let i = 0; i < 120; i++) {
+      await esperar(5);
+      const ahora = fila('BBB PAUSADO VIEJO');
+      if (ahora && !ahora.classList.contains('cc-row-yendose') && ahora.classList.contains('cc-row-anotado')) break;
+    }
+    datos.escrituras.length = 0;
+    document.querySelector('[data-action="cuaderno-deshacer"]').click();
+    await listo();
+    expect(marcadas().sort()).toEqual(['AAA ANOTADO VIEJO', 'BBB PAUSADO VIEJO']);
+    expect(pausadas()).toEqual(['CCC PAUSADO ESTA SEMANA']);
+    const w = datos.escrituras.find(e => e.datos?.cuaderno_desmarcados);
+    expect('en_espera' in w.datos, 'no la vuelve a pausar').toBe(false);
+  });
+
+  it('el chip de espera avisa que vuelve sola los lunes', async () => {
+    await montar('centro_compras', 'renderCentroCompras');
+    await listo();
+    const chip = fila('CCC PAUSADO ESTA SEMANA').querySelector('.cc-chip-pausa');
+    expect(chip.getAttribute('title')).toContain('los lunes vuelve sola a la lista');
   });
 });
 

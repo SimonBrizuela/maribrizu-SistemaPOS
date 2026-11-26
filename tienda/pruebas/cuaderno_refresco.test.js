@@ -86,6 +86,53 @@ describe('qué se desmarca', () => {
   });
 });
 
+describe('lo que está en espera del proveedor (pedido del 25/11/2026)', () => {
+  const enEspera = {
+    vieja: '2026-10-27',          // pausado hace semanas
+    finde: '2026-11-01',          // pausado el domingo, antes del lunes
+    hoy: '2026-11-02',            // pausado el mismo lunes: recién lo revisó
+    yaEntro: '2026-10-20',        // salió de la lista: entró stock
+  };
+  const enLista = new Set(['vieja', 'finde', 'hoy']);
+
+  it('el lunes se despausa lo pausado antes que sigue faltando', () => {
+    const p = planRefrescoCuaderno({ enEspera, enLista, hoyYmd: '2026-11-02', dia: 1 });
+    expect(p.despausar).toEqual({ vieja: '2026-10-27', finde: '2026-11-01' });
+    expect(p.desmarcar).toEqual({});
+  });
+
+  it('lo pausado desde el lunes en adelante no se toca', () => {
+    const p = planRefrescoCuaderno({ enEspera, enLista, hoyYmd: '2026-11-04', dia: 1 });
+    expect(p.despausar.hoy).toBeUndefined();
+  });
+
+  it('lo que ya no está en la lista no se toca', () => {
+    const p = planRefrescoCuaderno({ enEspera, enLista, hoyYmd: '2026-11-02', dia: 1 });
+    expect(p.despausar.yaEntro).toBeUndefined();
+  });
+
+  it('anotados y pausas salen en el mismo refresco, una vez por semana', () => {
+    const p = planRefrescoCuaderno({
+      anotados: { a: '2026-10-29' }, enEspera, enLista: new Set(['a', 'vieja']), hoyYmd: '2026-11-03', dia: 1,
+    });
+    expect(p.corte).toBe('2026-11-02');
+    expect(p.desmarcar).toEqual({ a: '2026-10-29' });
+    expect(p.despausar).toEqual({ vieja: '2026-10-27' });
+    const otraVez = planRefrescoCuaderno({ enEspera, enLista, hoyYmd: '2026-11-05', dia: 1, refrescadoHasta: '2026-11-02' });
+    expect(otraVez).toEqual({ corte: '', desmarcar: {}, despausar: {} });
+  });
+
+  it('apagado no despausa nada', () => {
+    const p = planRefrescoCuaderno({ enEspera, enLista, hoyYmd: '2026-11-02', dia: SIN_REFRESCO });
+    expect(p.despausar).toEqual({});
+  });
+
+  it('sin mapa de espera (config vieja) no rompe', () => {
+    const p = planRefrescoCuaderno({ anotados: {}, enEspera: undefined, enLista, hoyYmd: '2026-11-02', dia: 1 });
+    expect(p.despausar).toEqual({});
+  });
+});
+
 it('el aviso nombra el día', () => {
   expect(textoCorte('2026-11-02')).toBe('el lunes 02/11');
 });

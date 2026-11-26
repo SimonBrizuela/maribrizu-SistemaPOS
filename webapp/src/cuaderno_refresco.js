@@ -16,6 +16,11 @@
 //     repuso salió de la lista y su marca caduca sola como siempre;
 //   · una sola vez por semana: queda guardado hasta qué día se refrescó.
 //
+// Lo "en espera" (el proveedor no lo tiene) sigue las mismas reglas (pedido
+// del dueño, 25/11/2026): el día del refresco se despausa solo y vuelve a su
+// lugar en la lista y en el presupuesto, para revisarlo de nuevo con el
+// proveedor esa semana. Lo pausado ese mismo día o después no se toca.
+//
 // Lógica pura, sin Firebase ni DOM: se prueba en
 // `tienda/pruebas/cuaderno_refresco.test.js`.
 
@@ -49,25 +54,35 @@ export function ultimoDiaDeRefresco(hoyYmd, dia) {
   return new Date(hoy.getTime() - atras * 86400000).toISOString().slice(0, 10);
 }
 
-/**
- * Qué desmarcar hoy.
- *   anotados        → mapa clave → "YYYY-MM-DD" de control_config/compras
- *   enLista         → claves de lo que hoy figura en la lista (sin registrar)
- *   refrescadoHasta → `cuaderno_refrescado` guardado (el último corte hecho)
- * Devuelve { corte, desmarcar: { clave: fecha } }. `corte` vacío = no toca
- * refrescar (ya se hizo esta semana o está apagado).
- */
-export function planRefrescoCuaderno({ anotados = {}, enLista, hoyYmd, dia = DIA_REFRESCO_DEFAULT, refrescadoHasta = '' } = {}) {
-  const corte = ultimoDiaDeRefresco(hoyYmd, dia);
-  if (!corte || String(refrescadoHasta || '') >= corte) return { corte: '', desmarcar: {} };
-  const desmarcar = {};
-  for (const [clave, fecha] of Object.entries(anotados || {})) {
+// Las marcas de `mapa` puestas antes del corte que siguen en la lista.
+function _vencidas(mapa, enLista, corte) {
+  const out = {};
+  for (const [clave, fecha] of Object.entries(mapa || {})) {
     if (typeof fecha !== 'string' || !fecha) continue;
     if (fecha >= corte) continue;
     if (enLista && !enLista.has(clave)) continue;
-    desmarcar[clave] = fecha;
+    out[clave] = fecha;
   }
-  return { corte, desmarcar };
+  return out;
+}
+
+/**
+ * Qué desmarcar hoy.
+ *   anotados        → mapa clave → "YYYY-MM-DD" de control_config/compras
+ *   enEspera        → mapa clave → "YYYY-MM-DD" de lo pausado (en_espera)
+ *   enLista         → claves de lo que hoy figura en la lista (sin registrar)
+ *   refrescadoHasta → `cuaderno_refrescado` guardado (el último corte hecho)
+ * Devuelve { corte, desmarcar, despausar } (los dos últimos: { clave: fecha }).
+ * `corte` vacío = no toca refrescar (ya se hizo esta semana o está apagado).
+ */
+export function planRefrescoCuaderno({ anotados = {}, enEspera = {}, enLista, hoyYmd, dia = DIA_REFRESCO_DEFAULT, refrescadoHasta = '' } = {}) {
+  const corte = ultimoDiaDeRefresco(hoyYmd, dia);
+  if (!corte || String(refrescadoHasta || '') >= corte) return { corte: '', desmarcar: {}, despausar: {} };
+  return {
+    corte,
+    desmarcar: _vencidas(anotados, enLista, corte),
+    despausar: _vencidas(enEspera, enLista, corte),
+  };
 }
 
 /** "el lunes 02/11" para el aviso. */
