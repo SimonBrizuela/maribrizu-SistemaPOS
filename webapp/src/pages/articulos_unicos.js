@@ -8,7 +8,7 @@
  * Edición individual: igual al lápiz del catálogo
  */
 import {
-  collection, getDocs, doc, updateDoc, deleteDoc, writeBatch, serverTimestamp,
+  collection, getDocs, doc, updateDoc, deleteDoc, writeBatch, serverTimestamp, query, orderBy,
 } from 'firebase/firestore';
 import { getCached, peekCache, invalidateCacheByPrefix } from '../cache.js';
 import { _registerCatalogoDeleted } from './catalogo.js';
@@ -93,10 +93,12 @@ export async function renderArticulosUnicos(container, db) {
   `;
 
   // ── Cargar colección completa (cache 2 min en memoria) ────────────────
-  const todos = await getCached('artUnicos:catalogo', async () => {
-    const snap = await getDocs(collection(db, 'catalogo'));
-    return snap.docs.map(d => ({ _id: d.id, ...d.data() }));
-  }, { ttl: 120000, memOnly: true });
+  // Del catálogo que ya tiene el store: antes era un getDocs propio de los
+  // 8000 productos en cada apertura, en cola detrás de los listeners.
+  const todos = (await getCached('catalogo:all', async () => {
+    const snap = await getDocs(query(collection(db, 'catalogo'), orderBy('nombre')));
+    return snap.docs.map(d => ({ ...d.data(), doc_id: d.id }));
+  }, { ttl: 10 * 60 * 1000, memOnly: true })).map(p => ({ ...p, _id: p.doc_id }));
 
   // ── Agrupar por nombre base ───────────────────────────────────────────
   const grupos = {};

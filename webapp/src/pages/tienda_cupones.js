@@ -20,6 +20,7 @@ import {
   collection, doc, getDocs, query, where, setDoc, updateDoc, deleteDoc, serverTimestamp,
 } from 'firebase/firestore';
 import { getCached, peekCacheValue } from '../cache.js';
+import { consultarRapido } from '../config.js';
 import { alertDialog, confirmDialog, escHtml } from '../components/dialogs.js';
 import { nombreBonito, decodificarCampos, codificarValor } from '../tienda_espejo.js';
 import { auth } from '../auth.js';
@@ -740,11 +741,17 @@ async function contarUsos() {
 }
 
 async function recargar() {
-  const snap = await getDocs(query(collection(_db, 'tienda_cupones')));
-  _cupones = snap.docs.map(x => ({ _id: x.id, ...x.data() }))
+  // Por REST, con el SDK de respaldo: el getDocs solo hacía cola detrás de
+  // los listeners y la pantalla no mostraba los cupones hasta que volvía.
+  const filas = await consultarRapido({ coleccion: 'tienda_cupones' }, async () => {
+    const snap = await getDocs(query(collection(_db, 'tienda_cupones')));
+    return snap.docs.map(x => ({ id: x.id, datos: x.data() }));
+  });
+  _cupones = filas.map(x => ({ _id: x.id, ...x.datos }))
     .sort((a, b) => String(a.codigo || a._id).localeCompare(String(b.codigo || b._id), 'es'));
   pintar();
-  if (_cupones.length) await contarUsos();
+  // Los usos llegan después y repintan solos: los botones ya andan.
+  if (_cupones.length) contarUsos().catch(e => console.warn('[cupones] conteo de usos', e));
 }
 
 export async function renderTiendaCupones(container, db) {

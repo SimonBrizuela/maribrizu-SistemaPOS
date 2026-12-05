@@ -8,6 +8,7 @@
 
 import { collection, addDoc, getDocs, query, orderBy, limit } from 'firebase/firestore';
 import { getCached, invalidateCache } from '../cache.js';
+import { leerDocRapido } from '../config.js';
 import { alertDialog } from '../components/dialogs.js';
 
 async function loadCatalogo(db) {
@@ -41,11 +42,14 @@ let _emisorConfig = null;
 
 async function loadEmisorConfig(db) {
   if (_emisorConfig) return _emisorConfig;
-  try {
-    const { doc, getDoc } = await import('firebase/firestore');
-    const snap = await getDoc(doc(db, 'config', 'afip'));
-    _emisorConfig = snap.exists() ? snap.data() : {};
-  } catch { _emisorConfig = {}; }
+  // Cache local, REST o SDK, lo primero que conteste: el getDoc solo hacía
+  // cola detrás de los listeners y la página no pintaba hasta que volvía.
+  // Estricto: con `{}` el formulario de configuración salía vacío y al
+  // guardarlo pisaba CUIT, razón social y punto de venta.
+  const { doc } = await import('firebase/firestore');
+  const datos = await leerDocRapido(doc(db, 'config', 'afip'),
+                                    { etiqueta: 'config/afip', vacio: null, estricto: true });
+  _emisorConfig = datos || {};
   return _emisorConfig;
 }
 
@@ -68,7 +72,22 @@ export async function renderFacturas(container, db) {
     </div>
   `;
 
-  const emisor = await loadEmisorConfig(db);
+  let emisor;
+  try {
+    emisor = await loadEmisorConfig(db);
+  } catch (err) {
+    console.error('[facturas] no se pudo leer config/afip', err);
+    if (!container.isConnected) return;
+    container.innerHTML = `
+      <div class="bal-error-carga">
+        <span class="material-icons">cloud_off</span>
+        <div><b>No se pudieron traer los datos fiscales.</b> Revisá la conexión.
+          Sin ellos no se puede facturar ni guardar la configuración.</div>
+        <button type="button" class="bal-btn" data-reintentar><span class="material-icons">refresh</span> Reintentar</button>
+      </div>`;
+    container.querySelector('[data-reintentar]').addEventListener('click', () => renderFacturas(container, db));
+    return;
+  }
 
   container.innerHTML = `
     <div class="facturas-page">
@@ -448,7 +467,11 @@ async function getNextNro(db, tipo) {
       }
     });
     return max + 1;
-  } catch { return 1; }
+  } catch (err) {
+    // Sin el último número no hay siguiente: devolver 1 guardaba la factura
+    // con un número repetido.
+    throw new Error('No se pudo leer el último número de factura. Revisá la conexión y probá de nuevo.', { cause: err });
+  }
 }
 
 async function emitirFactura(container, db, emisor, conAfip) {
@@ -463,7 +486,14 @@ async function emitirFactura(container, db, emisor, conAfip) {
     return;
   }
 
-  const nro = await getNextNro(db, data.tipo);
+  let nro;
+  try {
+    nro = await getNextNro(db, data.tipo);
+  } catch (err) {
+    console.error('[facturas] número siguiente', err);
+    showStatus(container, 'error', err.message);
+    return;
+  }
   let cae = '', vtoCae = '';
 
   if (conAfip) {

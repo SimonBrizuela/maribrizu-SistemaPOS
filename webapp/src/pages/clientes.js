@@ -7,6 +7,7 @@ import {
   collection, getDocs, addDoc, doc, updateDoc, deleteDoc, query, orderBy
 } from 'firebase/firestore';
 import { getCached, invalidateCacheByPrefix } from '../cache.js';
+import { consultarRapido } from '../config.js';
 import { confirmDialog, alertDialog, escHtml } from '../components/dialogs.js';
 
 const COL = 'clientes_facturacion';
@@ -157,10 +158,11 @@ async function cargarClientes(db) {
   const lista = document.getElementById('clientesLista');
   try {
     const clientes = await getCached(CACHE_KEY, async () => {
-      const snap = await getDocs(query(collection(db, COL), orderBy('nombre')));
-      const arr = [];
-      snap.forEach(d => arr.push({ _docId: d.id, ...d.data() }));
-      return arr;
+      const filas = await consultarRapido({ coleccion: COL, ordenarPor: 'nombre' }, async () => {
+        const snap = await getDocs(query(collection(db, COL), orderBy('nombre')));
+        return snap.docs.map(d => ({ id: d.id, datos: d.data() }));
+      });
+      return filas.map(f => ({ _docId: f.id, ...f.datos }));
     }, { ttl: 60000, memOnly: true });
     window._clientesData = {};
     window._clientesTodos = clientes.filter(c => c.activo !== false);

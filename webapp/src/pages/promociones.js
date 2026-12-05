@@ -42,10 +42,14 @@ export async function renderPromociones(container, db) {
     }, { ttl: 60000, memOnly: true }),
     // v3 agrega detección de modos de venta (pack/unidad) por producto y variante.
     getCached('promos:catalogo_min_v3', async () => {
-      const snap = await getDocs(collection(db, 'catalogo'));
+      // Del catálogo del store (antes, un getDocs propio de 8000 productos).
+      const catalogo = await getCached('catalogo:all', async () => {
+        const snap = await getDocs(query(collection(db, 'catalogo'), orderBy('nombre')));
+        return snap.docs.map(d => ({ ...d.data(), doc_id: d.id }));
+      }, { ttl: 10 * 60 * 1000, memOnly: true });
       const map = {};
-      snap.docs.forEach(d => {
-        const data = d.data();
+      catalogo.forEach(data => {
+        const d = { id: data.doc_id };
         const variedades = Array.isArray(data.conjunto_colores) ? data.conjunto_colores : [];
         const esConjunto = !!data.es_conjunto;
         // Modos disponibles a nivel producto. Para no-conjunto siempre es ['unidad'].

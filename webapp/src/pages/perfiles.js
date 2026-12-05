@@ -10,6 +10,7 @@ import {
   getDoc, query, orderBy
 } from 'firebase/firestore';
 import { getCached, invalidateCacheByPrefix } from '../cache.js';
+import { consultarRapido, leerDocRapido } from '../config.js';
 import { confirmDialog, alertDialog, escHtml } from '../components/dialogs.js';
 
 const COL = 'perfiles_facturacion';
@@ -211,15 +212,19 @@ async function cargarPerfiles(db) {
   try {
     // Leer perfiles y emisor activo en paralelo (cache 60s memoria)
     const [perfiles, emisorActivoId] = await Promise.all([
+      // Por REST (con el SDK de respaldo): el getDocs solo hacía cola detrás
+      // de los listeners y la lista tardaba en aparecer.
       getCached('perfiles:lista', async () => {
-        const snap = await getDocs(query(collection(db, COL), orderBy('nombre')));
-        const arr = [];
-        snap.forEach(d => arr.push({ _docId: d.id, ...d.data() }));
-        return arr;
+        const filas = await consultarRapido({ coleccion: COL, ordenarPor: 'nombre' }, async () => {
+          const snap = await getDocs(query(collection(db, COL), orderBy('nombre')));
+          return snap.docs.map(d => ({ id: d.id, datos: d.data() }));
+        });
+        return filas.map(f => ({ _docId: f.id, ...f.datos }));
       }, { ttl: 60000, memOnly: true }),
       getCached('perfiles:emisor_activo', async () => {
-        const cfgSnap = await getDoc(doc(db, 'config', 'emisor_activo'));
-        return cfgSnap.exists() ? cfgSnap.data().firebase_id : null;
+        const cfg = await leerDocRapido(doc(db, 'config', 'emisor_activo'),
+                                        { etiqueta: 'config/emisor_activo', vacio: null, estricto: true });
+        return cfg ? cfg.firebase_id : null;
       }, { ttl: 60000, memOnly: true }),
     ]);
     const activos = perfiles.filter(p => p.activo !== false);

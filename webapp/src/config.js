@@ -65,6 +65,22 @@ function comoSdk(v) {
 }
 
 /**
+ * Una consulta directa al servidor por REST, con la sesión: [{ id, datos }]
+ * con las fechas como Timestamp del SDK. Si la REST no responde, `respaldoSdk()`
+ * (que tiene que devolver la misma forma). Para las listas chicas que una
+ * página lee al abrirse: el getDocs del SDK hace cola detrás de los listeners.
+ */
+export async function consultarRapido(opciones, respaldoSdk) {
+  let filas = null;
+  try {
+    const { consultarRest } = await import('./tienda_espejo.js');
+    filas = await consultarRest({ ...opciones, conSesion: true });
+  } catch (_) { filas = null; }
+  if (filas) return filas.map(f => ({ id: f.id, datos: comoSdk(f.datos) }));
+  return respaldoSdk();
+}
+
+/**
  * Un doc directo del servidor por la API REST de Firestore, con la sesión.
  * No pasa por la cola del SDK (que espera detrás de los listeners grandes:
  * medido 7 s para el balance y 30-40 s para los listeners en una pestaña
@@ -256,7 +272,9 @@ const TEMPORADAS_KEY = 'config:temporadas_aprendidas';
 export async function loadTemporadasEstudio(db) {
   return getCached(TEMPORADAS_KEY,
     () => leerDocRapido(doc(db, 'config', 'temporadas_aprendidas'),
-      { cacheKey: TEMPORADAS_KEY, vacio: null, etiqueta: 'temporadas_aprendidas' }),
+      // Estricto: un null por lectura fallida quedaba 1 h guardado como
+      // "nunca se hizo" y disparaba un estudio automático de gusto.
+      { cacheKey: TEMPORADAS_KEY, vacio: null, etiqueta: 'temporadas_aprendidas', estricto: true }),
     { ttl: 60 * 60 * 1000 });
 }
 

@@ -64,9 +64,13 @@ export async function renderTurnos(container, db) {
   // Cargar ventas (últimas 1000) + mapa de numeración, con cache 60s en memoria
   const [ventas, saleNumMap] = await Promise.all([
     getCached(CACHE_KEY_VENTAS, async () => {
-      const snap = await getDocs(query(collection(db, 'ventas'), orderBy('created_at', 'desc'), limit(1000)));
-      return snap.docs
-        .map(d => ({ id: d.id, ...d.data() }))
+      // Las ventas ya las tiene el store (mismo orden: created_at desc). Antes
+      // era un getDocs propio de 1000 ventas por el SDK en cada apertura.
+      const todas = await getCached('dashboard:ventas', async () => {
+        const snap = await getDocs(query(collection(db, 'ventas'), orderBy('created_at', 'desc'), limit(1000)));
+        return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      }, { memOnly: true });
+      return todas.slice(0, 1000)
         .filter(v => v.deleted !== true && !isVentaVarios2(v))
         .map(v => ({ ...v, _ts: parseArDate(v.created_at).getTime() }));  // timestamp pre-calculado
     }, { ttl: CACHE_TTL_MS, memOnly: true }),

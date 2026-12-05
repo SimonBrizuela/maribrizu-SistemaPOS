@@ -24,6 +24,7 @@ import {
   collection, doc, getDocs, getDoc, query, orderBy, where,
 } from 'firebase/firestore';
 import { getCached, peekCacheValue } from '../cache.js';
+import { consultarRapido } from '../config.js';
 import { alertDialog, confirmDialog, escHtml } from '../components/dialogs.js';
 import {
   nombreBonito, medidasDe, motivoDeNoPublicar, leerDocEspejoRest, consultarEspejoRest,
@@ -634,6 +635,11 @@ async function contarPublicados() {
   // Cacheado: son 2.500 lecturas de Firestore y solo se usan para un contador.
   // Sin esto, cada vez que se abre la pantalla se pagan de nuevo.
   const publicados = await getCached('tienda:publicados_rubros', async () => {
+    // Lectura pública por REST, solo los dos campos que hacen falta.
+    const filas = await consultarEspejoRest({ campos: ['rubro', 'sub_rubro'] });
+    if (filas) {
+      return filas.map(x => ({ doc_id: x.id, rubro: x.datos.rubro || '', sub_rubro: x.datos.sub_rubro || '' }));
+    }
     const snap = await getDocs(collection(_db, 'tienda_productos'));
     return snap.docs.map(x => ({
       doc_id: x.id,
@@ -650,13 +656,17 @@ async function contarPublicados() {
 }
 
 async function recargar() {
-  const snap = await getDocs(query(collection(_db, 'tienda_descuentos')));
-  _descuentos = snap.docs.map(x => ({ _id: x.id, ...x.data() }))
+  // Por REST, con el SDK de respaldo (el getDocs solo hacía cola).
+  const filas = await consultarRapido({ coleccion: 'tienda_descuentos' }, async () => {
+    const snap = await getDocs(query(collection(_db, 'tienda_descuentos')));
+    return snap.docs.map(x => ({ id: x.id, datos: x.data() }));
+  });
+  _descuentos = filas.map(x => ({ _id: x.id, ...x.datos }))
     .sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es'));
   pintar();
+  // El contador de publicados llega después y repinta: los botones ya andan.
   if (_descuentos.length) {
-    await contarPublicados();
-    pintar();
+    contarPublicados().then(pintar).catch(e => console.warn('[descuentos] contador de publicados', e));
   }
 }
 
