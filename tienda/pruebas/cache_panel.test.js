@@ -177,3 +177,23 @@ describe('el disco', () => {
     expect(peekCacheValue('grande')).toEqual([1, 2, 3]);
   });
 });
+
+describe('respaldo de una key del store cuyo listener tarda', () => {
+  it('se le da a quien lo pidió y no queda como dato de todas las páginas', async () => {
+    vi.useFakeTimers();
+    try {
+      pinCacheKey('tarda');
+      const pedido = getCached('tarda', async () => ['respaldo de una página']);
+      await vi.advanceTimersByTimeAsync(46000);   // vence la espera del listener
+      expect(await pedido).toEqual(['respaldo de una página']);
+      expect(peekCacheValue('tarda')).toBeUndefined();
+      // Cuando llega el listener, ese es el dato.
+      setCacheValue('tarda', ['del listener']);
+      expect(await getCached('tarda', async () => ['otro respaldo'])).toEqual(['del listener']);
+    } finally {
+      unpinCacheKey('tarda');
+      invalidateCache('tarda');
+      vi.useRealTimers();
+    }
+  });
+});

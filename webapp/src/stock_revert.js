@@ -516,7 +516,7 @@ async function _avisarALaTienda(db, cambiados) {
       await import('./tienda_espejo.js');
 
     const { rubros, subrubrosExcluidos } = await leerPublicacion(db);
-    if (!Array.isArray(rubros)) return;
+    if (!Array.isArray(rubros) || !rubros.length) return;   // vacía = no se pudo leer
 
     let hayEnLaVidriera = false;
     for (const { docId, datos } of cambiados) {

@@ -8,7 +8,7 @@
  * inicio— viaja en el bundle principal. Así desaparece el warning de Vite por
  * importar calendario.js estática y dinámicamente a la vez.
  */
-import { doc, onSnapshot, setDoc } from 'firebase/firestore';
+import { doc, onSnapshot, setDoc, arrayUnion } from 'firebase/firestore';
 import { loadBalanceConfig, loadDiasMes } from '../config.js';
 // Las cuentas de las fechas que se mueven (Pascua, "tercer domingo de") viven
 // aparte porque las comparte con `temporadas.js`, que decide qué comprar para
@@ -18,6 +18,8 @@ import { addDays, ymd, pascua, domingoN } from '../fechas_ar.js';
 
 const EVENTOS_DOC = ['config', 'calendario_eventos'];   // doc Firestore compartido
 export let _custom = [];    // [{id, nombre, tipo, anual, fecha}]  fecha = 'YYYY-MM-DD' o 'MM-DD' (anual)
+// Hasta el primer snapshot `_custom` vale [] aunque haya eventos guardados.
+let _eventosCargados = false;
 let _unsubEventos = null;
 let _db = null;
 
@@ -227,6 +229,7 @@ export function ensureSub(db) {
   _unsubEventos = onSnapshot(doc(_db, ...EVENTOS_DOC), (snap) => {
     const items = (snap.exists() && Array.isArray(snap.data().items)) ? snap.data().items : [];
     _custom = items.filter(x => x && x.nombre && x.fecha);
+    _eventosCargados = true;
     _subs.forEach(cb => { try { cb(); } catch (e) { /* noop */ } });
   }, (err) => console.warn('[calendario] listener eventos:', err));
 }
@@ -302,7 +305,11 @@ export async function ensurePagosMes(ym) {
   try {
     const mesDoc = await loadDiasMes(_db, ym);
     ids = _pagosDesdeDias(mesDoc && mesDoc.dias);
-  } catch (e) { /* mes sin datos */ }
+  } catch (e) {
+    // No se pudo leer: no se recuerda como "nada pagado" (mostraba los fijos
+    // pagados como vencidos toda la sesión). Se reintenta la próxima vez.
+    return false;
+  }
   _pagosMes.set(ym, ids);
   return true;
 }
@@ -393,11 +400,20 @@ function _persistEventos() {
 export function agregarEvento({ nombre, fecha, tipo, anual, color, icon }) {
   // fecha entra como 'YYYY-MM-DD'; si es anual guardamos solo 'MM-DD'.
   const f = anual ? fecha.slice(5) : fecha;
-  _custom = [..._custom, { id: _nuevoId(), nombre: nombre.trim(), tipo: tipo || 'personal', anual: !!anual, fecha: f, color: color || '', icon: icon || '' }];
+  const nuevo = { id: _nuevoId(), nombre: nombre.trim(), tipo: tipo || 'personal', anual: !!anual, fecha: f, color: color || '', icon: icon || '' };
+  _custom = [..._custom, nuevo];
+  if (!_eventosCargados) {
+    // La lista todavía no llegó: guardar `_custom` entero la reemplazaría por
+    // este solo evento. Se agrega sin tocar los que ya están.
+    if (_db) setDoc(doc(_db, ...EVENTOS_DOC), { items: arrayUnion(nuevo) }, { merge: true })
+      .catch(e => console.warn('[calendario] error guardando evento:', e));
+    return;
+  }
   _persistEventos();
 }
 
 export function borrarEvento(id) {
+  if (!_eventosCargados) return;   // sin la lista no hay qué borrar (y guardarla vaciaría el doc)
   _custom = _custom.filter(e => e.id !== id);
   _persistEventos();
 }

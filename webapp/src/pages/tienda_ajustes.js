@@ -103,6 +103,10 @@ async function leerConfig(db, alRevalidar) {
   const datos = await leerDocRapido(doc(db, 'tienda_config', 'settings'), {
     etiqueta: 'tienda_config/settings',
     vacio: {},
+    // Si no se pudo leer, falla: con `{}` el formulario salía con los valores
+    // por defecto y un "Guardar" los escribía encima de los de verdad (y
+    // borraba el origen verificado, que viaja tal cual se leyó).
+    estricto: true,
     alRevalidar: frescos => alRevalidar?.(completarConfig(frescos)),
   });
   return completarConfig(datos);
@@ -583,15 +587,32 @@ export async function renderTiendaAjustes(container, db) {
     renderTiendaAjustes(container, db);
   };
 
-  const [config, publicacion, catalogo] = await Promise.all([
-    leerConfig(db, alLlegarDelServer),
-    leerDocRapido(doc(db, 'tienda_config', 'publicacion'),
-                  { etiqueta: 'tienda_config/publicacion', vacio: {} }),
-    getCached('catalogo:all', async () => {
-      const snap = await getDocs(query(collection(db, 'catalogo'), orderBy('nombre')));
-      return snap.docs.map(d => ({ ...d.data(), doc_id: d.id }));
-    }, { ttl: 10 * 60 * 1000, memOnly: true }),
-  ]);
+  let config, publicacion, catalogo;
+  try {
+    [config, publicacion, catalogo] = await Promise.all([
+      leerConfig(db, alLlegarDelServer),
+      // Estricto también: con `{}` todos los rubros salían apagados y prender
+      // uno reescribía la publicación con ese solo rubro.
+      leerDocRapido(doc(db, 'tienda_config', 'publicacion'),
+                    { etiqueta: 'tienda_config/publicacion', vacio: {}, estricto: true }),
+      getCached('catalogo:all', async () => {
+        const snap = await getDocs(query(collection(db, 'catalogo'), orderBy('nombre')));
+        return snap.docs.map(d => ({ ...d.data(), doc_id: d.id }));
+      }, { ttl: 10 * 60 * 1000, memOnly: true }),
+    ]);
+  } catch (err) {
+    console.error('[tienda] no se pudo leer la configuración', err);
+    if (!container.isConnected) return;
+    container.innerHTML = `
+      <div class="bal-error-carga">
+        <span class="material-icons">cloud_off</span>
+        <div><b>No se pudo traer la configuración de la tienda.</b> Revisá la conexión.
+          No se muestra el formulario para no guardar valores que no son los de verdad.</div>
+        <button type="button" class="bal-btn" data-reintentar><span class="material-icons">refresh</span> Reintentar</button>
+      </div>`;
+    container.querySelector('[data-reintentar]').addEventListener('click', () => renderTiendaAjustes(container, db));
+    return;
+  }
 
   _config = config;
   _tramos = (config.entrega.tramos || []).map(t => ({

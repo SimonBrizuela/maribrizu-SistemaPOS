@@ -140,13 +140,18 @@ export function estaVencida(cot) {
 
 const recordar = recordarCotizacion;
 
+/** El documento de Firestore. null si no existe; si no se pudo leer, falla. */
+async function leerCotizacionOFallar(db) {
+  const snap = await getDoc(doc(db, COLECCION, DOCUMENTO));
+  if (!snap.exists()) return null;
+  const cot = leerDocumento(snap.data());
+  return cot ? recordar(cot) : null;
+}
+
 /** El documento de Firestore. null si no existe o no se pudo leer. */
 export async function leerCotizacion(db) {
   try {
-    const snap = await getDoc(doc(db, COLECCION, DOCUMENTO));
-    if (!snap.exists()) return null;
-    const cot = leerDocumento(snap.data());
-    return cot ? recordar(cot) : null;
+    return await leerCotizacionOFallar(db);
   } catch (e) {
     console.warn('[cotizacion] no se pudo leer:', e?.message || e);
     return null;
@@ -230,7 +235,16 @@ export async function asegurarCotizacion(db, { forzar = false, desfasajeMs = VEN
   if (_pidiendo) return _pidiendo;
 
   _pidiendo = (async () => {
-    let cot = await leerCotizacion(db);
+    // Una lectura fallida no es "no hay dólar": si se tomaba así, se traía el
+    // de la API y se guardaba con manual:false encima del fijado a mano.
+    let cot;
+    try {
+      cot = await leerCotizacionOFallar(db);
+    } catch (e) {
+      console.warn('[cotizacion] no se pudo leer:', e?.message || e);
+      if (!forzar) return cotizacionEnMemoria();
+      cot = cotizacionEnMemoria();
+    }
     if (cot && cot.manual && !forzar) return cot;
     if (cot && !estaVencida(cot) && !forzar) return cot;
 

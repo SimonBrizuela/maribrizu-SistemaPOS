@@ -319,3 +319,25 @@ describe('que el texto se lea sobre el color elegido', () => {
     expect(cal.textoSobre('#abc')).toBe('#fff');
   });
 });
+
+describe('antes de que llegue la lista de eventos', () => {
+  it('agregar uno no reemplaza los guardados: se suma con arrayUnion', async () => {
+    vi.resetModules();
+    const nuevo = await import('../../webapp/src/pages/calendario_core.js');
+    nuevo.ensureSub({});   // el listener todavía no contestó
+    estado.escrituras.length = 0;
+    nuevo.agregarEvento({ nombre: 'Feria', fecha: '2026-12-20', tipo: 'personal' });
+    const ultima = estado.escrituras.at(-1).datos;
+    expect(ultima.items._union).toHaveLength(1);
+    expect(ultima.items._union[0].nombre).toBe('Feria');
+  });
+
+  it('borrar no hace nada (guardar la lista vacía borraría todo)', async () => {
+    vi.resetModules();
+    const nuevo = await import('../../webapp/src/pages/calendario_core.js');
+    nuevo.ensureSub({});
+    estado.escrituras.length = 0;
+    nuevo.borrarEvento('a');
+    expect(estado.escrituras).toEqual([]);
+  });
+});

@@ -850,10 +850,9 @@ export async function renderCentroCompras(container, db) {
   root.innerHTML = pageHtml();
   bindEvents(root);
   recalc(true);
-  limpiarAnotadosViejos();
   // Sin el historial de ventas la lista sale incompleta: lo que falta no
   // salió de la lista, todavía no llegó. Se limpia cuando llegue.
-  if (ritmoConHistoria()) limpiarEsperasTerminadas();
+  if (ritmoConHistoria()) { limpiarAnotadosViejos(); limpiarEsperasTerminadas(); }
   paintAvisoCuaderno();
   refrescarCuadernoSemanal();
   if (!ritmoConHistoria()) rehacerCuandoLlegueElHistorial();
@@ -901,6 +900,7 @@ function rehacerCuandoLlegueElHistorial() {
       s.rows = buildRows(fuentesCompra(alertas, s.comprasCfg), s.comprasCfg);
       mezclarTemporadas();
       recalc(true);
+      limpiarAnotadosViejos();
       limpiarEsperasTerminadas();
     } catch (e) {
       console.warn('[centro_compras] no se pudo rehacer la lista con el historial:', e);
@@ -1212,7 +1212,9 @@ function limpiarAnotadosViejos() {
   const s = _state;
   const mapa = s.comprasCfg.anotados || {};
   const claves = Object.keys(mapa);
-  if (!claves.length) return;
+  // Lista vacía = no cargó (catálogo o alertas), no "nada para comprar":
+  // borraría todos los anotados viejos.
+  if (!claves.length || !s.rows.length) return;
   const vivos = new Set(s.rows.map(keyAnotado));
   const limite = new Date(Date.now() - ANOTADO_CADUCA_DIAS * 86400000)
     .toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });

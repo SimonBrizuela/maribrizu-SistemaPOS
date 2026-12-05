@@ -18,12 +18,13 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-const { nube, cacheSdk, pedidosRest } = vi.hoisted(() => ({
+const { nube, cacheSdk, pedidosRest, red } = vi.hoisted(() => ({
   // Lo que hay en el servidor.
   nube: { tienda_config: {}, catalogo: {}, tienda_productos: {} },
   // El cache local del SDK, que es lo que devuelve `getDocFromCache`.
   cacheSdk: { tienda_config: {} },
   pedidosRest: [],
+  red: { caida: false },   // el servidor no contesta (ni REST ni SDK)
 }));
 
 vi.mock('firebase/firestore', () => {
@@ -50,7 +51,10 @@ vi.mock('firebase/firestore', () => {
         forEach(fn) { this.docs.forEach(fn); },
       };
     },
-    getDoc: async (ref) => instantanea(nube[ref?._col]?.[ref?.id], ref?.id),
+    getDoc: async (ref) => {
+      if (red.caida) throw new Error('client is offline');
+      return instantanea(nube[ref?._col]?.[ref?.id], ref?.id);
+    },
     getDocFromCache: async (ref) => {
       const datos = cacheSdk[ref?._col]?.[ref?.id];
       if (!datos) throw new Error('sin cache local');
@@ -91,7 +95,7 @@ vi.mock('../../webapp/src/components/dialogs.js', async (original) => ({
 
 const { getCached, peekCacheValue, invalidateCacheByPrefix } =
   await import('../../webapp/src/cache.js');
-const { leerPublicacion, olvidarPublicacion } =
+const { leerPublicacion, olvidarPublicacion, codificarValor } =
   await import('../../webapp/src/tienda_espejo.js');
 const { renderTiendaAjustes } = await import('../../webapp/src/pages/tienda_ajustes.js');
 const { renderTiendaCatalogo } = await import('../../webapp/src/pages/tienda_catalogo.js');
@@ -153,6 +157,17 @@ function restFalsa() {
     if (u.endsWith(':runQuery') || u.endsWith(':batchGet')) {
       return { ok: true, status: 200, json: async () => [] };
     }
+    // Un documento suelto: lo que haya en la nube, como lo manda Firestore.
+    if (red.caida) return { ok: false, status: 503, json: async () => ({}) };
+    const ruta = u.split('/documents/')[1]?.split('?')[0];
+    if (ruta && (!opciones.method || opciones.method === 'GET')) {
+      const [col, id] = ruta.split('/').map(decodeURIComponent);
+      const datos = nube[col]?.[id];
+      if (datos) {
+        const fields = Object.fromEntries(Object.entries(datos).map(([k, v]) => [k, codificarValor(v)]));
+        return { ok: true, status: 200, json: async () => ({ fields }) };
+      }
+    }
     return { ok: false, status: 404, json: async () => ({}) };
   });
 }
@@ -170,6 +185,7 @@ const CATALOGO = {
 let contenedor;
 
 beforeEach(() => {
+  red.caida = false;
   localStorage.clear();
   invalidateCacheByPrefix('');
   olvidarPublicacion();
@@ -368,5 +384,15 @@ describe('los avisos que ve el cliente', () => {
     await hastaQue(() => !document.querySelector('.avisos-overlay'));
 
     expect(nube.tienda_config.avisos.rubros).toEqual({ LIBRERIA: 'Se corta a pedido' });
+  });
+});
+
+describe('Configuración de la tienda sin poder leer', () => {
+  it('no muestra el formulario con valores por defecto ni guarda nada', async () => {
+    red.caida = true;
+    const cont = await montarAjustes();
+    expect(cont.textContent).toContain('No se pudo traer la configuración de la tienda');
+    expect(cont.querySelector('input, select, textarea')).toBeNull();
+    expect(pedidosRest.some(u => u.endsWith(':commit'))).toBe(false);
   });
 });

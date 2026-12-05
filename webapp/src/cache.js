@@ -227,6 +227,18 @@ export async function getCached(key, fetcher, { ttl = DEFAULT_TTL, memOnly = fal
           resolve(_mem[key].data);
           return;
         }
+        // Key del store cuyo listener tardó: lo del fetcher es un respaldo de
+        // ESTA página (cada una trae su forma: con o sin doc_id, recortado a
+        // 5000, o un `[]` si falló). Se le da a quien lo pidió y nada más; si
+        // se guardaba, quedaba como dato oficial para todas las páginas hasta
+        // que llegara el listener (fiados en $ 0, el catálogo sin doc_id).
+        if (_pinned.has(key)) {
+          console.log(`[cache] ${key} ✓ respaldo del fetcher en ${(performance.now() - _tFetch).toFixed(0)}ms (no se guarda: es del store)`);
+          delete _inflight[key];
+          delete _inflightResolvers[key];
+          resolve(data);
+          return;
+        }
         const entry = { data, ts: Date.now(), ttl };
         _mem[key] = entry;
         if (!memOnly) {

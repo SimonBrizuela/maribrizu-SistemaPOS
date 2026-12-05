@@ -420,8 +420,11 @@ async function leerAvisosGuardados(db) {
   return getCached(CLAVE_AVISOS, async () => {
     // Cache primero y revalidación atrás: un getDoc directo acá dejaba el
     // botón "Avisos" mudo hasta un minuto, encolado detrás de los listeners.
+    // Estricto: si no se pudo leer falla, en vez de abrir el diálogo vacío.
+    // "Guardar" reemplaza los dos mapas enteros: con una lectura fallida
+    // borraba todos los avisos.
     const d = await leerDocRapido(doc(db, 'tienda_config', 'avisos'),
-                                  { etiqueta: 'tienda_config/avisos', vacio: {} }) || {};
+                                  { etiqueta: 'tienda_config/avisos', vacio: {}, estricto: true }) || {};
     return {
       rubros: d.rubros && typeof d.rubros === 'object' ? d.rubros : {},
       subrubros: d.subrubros && typeof d.subrubros === 'object' ? d.subrubros : {},

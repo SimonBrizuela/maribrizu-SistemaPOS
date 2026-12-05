@@ -15,11 +15,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Firestore, reemplazado por un doble con memoria: así se puede ver qué se
 // escribió y cuántas veces, que es la mitad de lo que hay que probar acá.
-const nube = { doc: null, lecturas: 0, escrituras: 0, listeners: [] };
+const nube = { doc: null, lecturas: 0, escrituras: 0, listeners: [], sinRed: false };
 vi.mock('firebase/firestore', () => ({
   doc: (_db, col, id) => ({ col, id }),
   getDoc: async () => {
     nube.lecturas += 1;
+    if (nube.sinRed) throw new Error('client is offline');
     return { exists: () => nube.doc !== null, data: () => nube.doc };
   },
   setDoc: async (_ref, datos) => {
@@ -48,6 +49,7 @@ beforeEach(() => {
   nube.lecturas = 0;
   nube.escrituras = 0;
   nube.listeners = [];
+  nube.sinRed = false;
   _olvidarTodo();
   vi.unstubAllGlobals();
 });
@@ -228,6 +230,20 @@ describe('conseguir la cotización', () => {
     expect(cot.valor).toBe(1700);
     expect(cot.manual).toBe(true);
     expect(llamadas).toEqual([]);
+  });
+
+  it('si no se pudo leer el documento no trae el de la API ni pisa el puesto a mano', async () => {
+    // 05-12: una lectura fallida se tomaba como "no hay dólar" y se guardaba
+    // el de la API con manual:false encima del fijado a mano.
+    nube.doc = { valor: 1700, manual: true, fuente: 'a mano', actualizado: HACE(600) };
+    nube.sinRed = true;
+    const llamadas = apiQueDevuelve(1550);
+
+    await asegurarCotizacion(DB, { desfasajeMs: 0 });
+
+    expect(llamadas).toEqual([]);
+    expect(nube.escrituras).toBe(0);
+    expect(nube.doc.manual).toBe(true);
   });
 
   it('el botón Actualizar consulta aunque esté al día', async () => {

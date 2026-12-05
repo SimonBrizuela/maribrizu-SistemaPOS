@@ -697,9 +697,21 @@ export async function leerPublicacion(db) {
   if (_publicacion && Date.now() - _publicacionAt < 60000) return _publicacion;
   let datos = {};
   try {
-    const snap = await getDoc(doc(db, 'tienda_config', 'publicacion'));
-    if (snap.exists()) datos = snap.data() || {};
-  } catch (_) { /* sin config: las reglas que no dependen de ella siguen valiendo */ }
+    const porRest = await leerDocRest('tienda_config', 'publicacion', null, { conSesion: true });
+    if (porRest) {
+      datos = porRest.existe ? (porRest.datos || {}) : {};
+    } else {
+      const snap = await getDoc(doc(db, 'tienda_config', 'publicacion'));
+      if (snap.exists()) datos = snap.data() || {};
+    }
+  } catch (err) {
+    // No se pudo leer: NO es "sin lista". Con `rubros: null` no se miran ni el
+    // rubro ni la foto y un guardado publicaba lo que no corresponde. La lista
+    // vacía hace que `espejar` no toque el espejo y que el recuento espere al
+    // sync. No se recuerda: la próxima vez se vuelve a leer.
+    console.warn('[tienda] no se pudo leer qué rubros salen a la tienda:', err?.message || err);
+    return { rubros: [], subrubrosExcluidos: null };
+  }
   const rubros = Array.isArray(datos.rubros) ? datos.rubros.map(r => String(r).trim().toUpperCase()) : null;
   _publicacion = { rubros, subrubrosExcluidos: datos.subrubros_excluidos || null };
   _publicacionAt = Date.now();
@@ -1282,9 +1294,9 @@ async function recontarAhora(db) {
   const catalogo = _fuenteCatalogo?.() || [];
   if (!catalogo.length) return;
   const { rubros, subrubrosExcluidos } = await leerPublicacion(db);
-  // Sin la lista de rubros no se sabe qué está publicado: contar "todo"
-  // pondría en la portada rubros que la tienda no muestra. Queda para el sync.
-  if (!Array.isArray(rubros)) return;
+  // Sin la lista de rubros (o vacía: no se pudo leer) no se sabe qué está
+  // publicado: contar "todo" o "nada" pondría mal la portada. Queda para el sync.
+  if (!Array.isArray(rubros) || !rubros.length) return;
   await recomputarRubros(db, catalogo.map(datos => ({ datos })), rubros, subrubrosExcluidos);
 }
 

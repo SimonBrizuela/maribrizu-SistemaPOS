@@ -16,6 +16,7 @@
  */
 import { collection, getDocs, query, orderBy, limit, doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { getCached, peekCacheValue } from './cache.js';
+import { leerDocRapido } from './config.js';
 import { ensureCollections } from './store.js';
 // Lo que se vende fraccionado viaja con el nombre decorado y con la cantidad en
 // la presentación vendida: hay que leerlo antes de contarlo.
@@ -168,12 +169,33 @@ export function computarResumen(docs, catalogo = null) {
  * Lee los items crudos de ventas_por_dia. Prioriza la key pinned del store
  * (`historial:ventas_dia:v3`, ya en memoria) y cae a getDocs sólo si no está.
  */
+let _vinoDelRespaldo = false;
 async function _leerVentasPorDia(db) {
+  _vinoDelRespaldo = false;
   return getCached('historial:ventas_dia:v3', async () => {
-    const snap = await getDocs(query(collection(db, 'ventas_por_dia'), orderBy('fecha_dt', 'desc'), limit(5000)))
-      .catch(() => ({ docs: [] }));
+    // Respaldo si el listener del store no llegó: solo los últimos 5000
+    // renglones (unos 18 días). Sirve para mostrar, no para guardar un
+    // resumen de 90 días; por eso queda marcado.
+    _vinoDelRespaldo = true;
+    const snap = await getDocs(query(collection(db, 'ventas_por_dia'), orderBy('fecha_dt', 'desc'), limit(5000)));
     return snap.docs.map(d => ({ id: d.id, ...d.data() }));
   });
+}
+
+/** El resumen guardado, leído del servidor (para cuando el listener todavía no llegó). */
+async function _resumenGuardado(db) {
+  const d = await leerDocRapido(doc(db, 'inventario_resumen', 'current'),
+                                { etiqueta: 'inventario_resumen/current', estricto: true });
+  if (!d) return null;
+  const parse = (s, vacio) => {
+    if (!s) return vacio;
+    try { return JSON.parse(s); } catch (_) { return vacio; }
+  };
+  return {
+    ...d,
+    por_producto: d.por_producto || parse(d.por_producto_json, {}),
+    por_dia:      d.por_dia      || parse(d.por_dia_json, {}),
+  };
 }
 
 /**
@@ -189,17 +211,25 @@ export async function recomputarResumenInventario(db, { force = false } = {}) {
   // Anti-martilleo: no regenerar más de una vez por minuto salvo force.
   if (!force && (Date.now() - _ultimoRecompute) < 60 * 1000) return null;
 
-  const actual = peekCacheValue('inv:resumen');
+  let actual = peekCacheValue('inv:resumen');
   if (!force && !resumenEstaVencido(actual)) return actual;
 
   _recomputando = true;
   try {
+    // Que el store todavía no lo tenga no quiere decir que no exista: antes
+    // de regenerar (y pisar el de todos) se pregunta al servidor. Si no se
+    // puede leer, no se escribe.
+    if (!actual) {
+      actual = await _resumenGuardado(db);
+      if (actual && !resumenEstaVencido(actual)) return actual;
+    }
     ensureCollections(['ventas_por_dia']);
     // El catálogo se usa para traducir las presentaciones ("1 pack(s)" → 500).
     // Si el store todavía no lo tiene, el resumen sale igual: los nombres se
     // limpian lo mismo y sólo quedan sin convertir los renglones fraccionados.
     const catalogo = peekCacheValue('catalogo:all');
     const docs = await _leerVentasPorDia(db);
+    if (_vinoDelRespaldo) return null;   // recortado: no alcanza para guardar 90 días
 
     // No pisar un resumen bueno con uno vacío por un snapshot transitorio:
     // si no llegaron docs pero ya existe un resumen, dejar el existente.
