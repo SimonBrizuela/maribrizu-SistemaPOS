@@ -17,7 +17,7 @@
 import { describe, it, expect } from 'vitest';
 
 import {
-  parseNombreItem, factorPorUnidad, unidadesDelRenglon, buscarPorNombre,
+  parseNombreItem, factorPorUnidad, unidadesDelRenglon, buscarPorNombre, costoDelRenglon,
 } from '../../webapp/src/nombre_item.js';
 
 const ROLLO = {
@@ -139,5 +139,32 @@ describe('encontrar el producto en el catálogo', () => {
     expect(buscarPorNombre(INDICE, 'NO EXISTE')).toBeNull();
     expect(buscarPorNombre(INDICE, '')).toBeNull();
     expect(buscarPorNombre(null, 'CINTA RASO 10MM')).toBeNull();
+  });
+});
+
+describe('costoDelRenglon: lo fraccionado cuesta la parte del contenedor que salió', () => {
+  const gema = { es_conjunto: true, costo: 32200, conjunto_contenido: 2000, conjunto_unidad_medida: 'unidades', conjunto_tipo: 'pack', conjunto_colores: [{ color: 'Plateado' }] };
+  const fiselina = { es_conjunto: true, costo: 19900, conjunto_contenido: 50, conjunto_unidad_medida: 'metros', conjunto_tipo: 'rollo' };
+
+  it('50 gemas de un pack de 2.000 no cuestan 50 packs (caso real del 04-12)', () => {
+    expect(costoDelRenglon({ producto: '[Plateado] GEMA REDONDA 10 - 12 MM X UNIDAD · 50 u', cantidad: 50 }, gema)).toBeCloseTo(805);
+  });
+  it('medio metro de un rollo de 50 m', () => {
+    expect(costoDelRenglon({ producto: '[Rojo] FISELINA (NOVOTEC) LISA COMUN · 50 cm', cantidad: 50 }, fiselina)).toBeCloseTo(199);
+    expect(costoDelRenglon({ producto: 'FISELINA (NOVOTEC) LISA COMUN · 2,5 m', cantidad: 1 }, fiselina)).toBeCloseTo(995);
+  });
+  it('el rollo entero cuesta el rollo', () => {
+    expect(costoDelRenglon({ producto: 'FISELINA (NOVOTEC) LISA COMUN · 1 rollo(s)', cantidad: 2 }, fiselina)).toBe(39800);
+  });
+  it('la variedad con costo propio usa el suyo', () => {
+    const p = { ...gema, conjunto_colores: [{ color: 'Dorado', costo: 40000 }] };
+    expect(costoDelRenglon({ producto: '[Dorado] GEMA · 100 u', cantidad: 100 }, p)).toBeCloseTo(2000);
+  });
+  it('un producto común: costo × cantidad', () => {
+    expect(costoDelRenglon({ producto: 'IMPRESION / FOTOCOPIA A4 (B/N)', cantidad: 3 }, { costo: 151.66 })).toBeCloseTo(454.98);
+  });
+  it('sin costo, o suelto sin contenido cargado: no se inventa', () => {
+    expect(costoDelRenglon({ producto: 'X', cantidad: 1 }, { costo: 0 })).toBeNull();
+    expect(costoDelRenglon({ producto: 'X · 50 cm', cantidad: 50 }, { ...fiselina, conjunto_contenido: 0 })).toBeNull();
   });
 });

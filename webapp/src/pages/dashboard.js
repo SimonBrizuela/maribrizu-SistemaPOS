@@ -9,7 +9,7 @@ import { cssVar, getTheme } from '../theme.js';
 import { partesDeVenta } from '../medios_de_pago.js';
 // Los renglones fraccionados llegan con el nombre decorado y no cruzan contra
 // el catálogo si se los busca tal cual.
-import { buscarPorNombre, parseNombreItem } from '../nombre_item.js';
+import { buscarPorNombre, parseNombreItem, costoDelRenglon } from '../nombre_item.js';
 // El almanaque de fechas que mueven venta. Es una cuenta, no una lectura: no
 // agrega nada al arranque del Dashboard.
 import { temporadasProximas, cuandoEs } from '../temporadas.js';
@@ -262,11 +262,12 @@ export async function renderDashboard(container, db) {
     // quedaba fuera del margen del mes.
     const cat = buscarPorNombre(catPorNombre, it.producto || it.product_name);
     const sub = Number(it.subtotal || 0);
-    const cant = Number(it.cantidad || it.quantity || 0);
-    const costoUnit = cat?.costo || 0;
-    if (costoUnit > 0) {
+    // Lo fraccionado se cobra por la parte del rollo/pack que salió, no por
+    // el contenedor entero en cada unidad (ver costoDelRenglon).
+    const costo = costoDelRenglon({ producto: it.producto || it.product_name, cantidad: it.cantidad || it.quantity }, cat);
+    if (costo !== null) {
       ingresoConCostoMes += sub;
-      cmvMes += costoUnit * cant;
+      cmvMes += costo;
     } else {
       ingresoSinCostoMes += sub;
     }
@@ -414,12 +415,11 @@ export async function renderDashboard(container, db) {
     const cat = (it.categoria || 'Sin categoría').trim() || 'Sin categoría';
     const prod = buscarPorNombre(catPorNombre, it.producto || it.product_name);
     const sub = Number(it.subtotal || 0);
-    const cant = Number(it.cantidad || it.quantity || 0);
-    const costoUnit = prod?.costo || 0;
+    const costo = costoDelRenglon({ producto: it.producto || it.product_name, cantidad: it.cantidad || it.quantity }, prod);
     if (!margenPorCategoria[cat]) margenPorCategoria[cat] = { ingreso: 0, costo: 0 };
-    if (costoUnit > 0) {
+    if (costo !== null) {
       margenPorCategoria[cat].ingreso += sub;
-      margenPorCategoria[cat].costo += costoUnit * cant;
+      margenPorCategoria[cat].costo += costo;
     }
   });
   const categoriasMargen = Object.entries(margenPorCategoria)

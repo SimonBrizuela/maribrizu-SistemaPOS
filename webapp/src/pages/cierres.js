@@ -17,7 +17,7 @@ import { numerosOcupados, ejecutarSeparacion, separacionPendiente, chequearIdLib
 import { repartoDeItem } from '../medios_de_pago.js';
 // Los renglones fraccionados llegan con el nombre decorado y no cruzan contra
 // el catálogo si se los busca tal cual.
-import { buscarPorNombre } from '../nombre_item.js';
+import { buscarPorNombre, costoDelRenglon } from '../nombre_item.js';
 // Lecturas y escrituras por la REST de Firestore: el SDK encola todo detrás de
 // los listeners grandes y el cierre quedaba en "Calculando..." minutos.
 import { consultarRest, escribirLote } from '../tienda_espejo.js';
@@ -1294,9 +1294,11 @@ export function openCierreModal(c, catByName, gastosAll, db, onSaved, ctx = {}) 
     const cat       = buscarPorNombre(catByName, p.product_name || p.nombre);
     const cantidad  = Number(p.total_quantity || p.cantidad || 0);
     const ingreso   = Number(p.total_amount || p.total || 0);
-    const costoUnit = Number(cat?.costo || 0);
-    const costoTot  = costoUnit * cantidad;
-    if (costoUnit > 0) {
+    // Lo fraccionado ("· 50 cm") se cobra por la parte del rollo que salió.
+    const costoRenglon = costoDelRenglon({ producto: p.product_name || p.nombre, cantidad }, cat);
+    const costoTot  = costoRenglon ?? 0;
+    const costoUnit = costoRenglon !== null && cantidad > 0 ? costoRenglon / cantidad : 0;
+    if (costoRenglon !== null) {
       cmv             += costoTot;
       ingresoConCosto += ingreso;
     } else {
@@ -1310,8 +1312,8 @@ export function openCierreModal(c, catByName, gastosAll, db, onSaved, ctx = {}) 
       _ingreso:    ingreso,
       _costoUnit:  costoUnit,
       _costoTot:   costoTot,
-      _ganancia:   costoUnit > 0 ? ingreso - costoTot : null,
-      _margenPct:  costoUnit > 0 && ingreso > 0 ? ((ingreso - costoTot) / ingreso) * 100 : null,
+      _ganancia:   costoRenglon !== null ? ingreso - costoTot : null,
+      _margenPct:  costoRenglon !== null && ingreso > 0 ? ((ingreso - costoTot) / ingreso) * 100 : null,
     };
   }).sort((a, b) => b._ingreso - a._ingreso);
 
@@ -1571,7 +1573,7 @@ export function openCierreModal(c, catByName, gastosAll, db, onSaved, ctx = {}) 
               </thead>
               <tbody>
                 ${productos.map((p, i) => {
-                  const sinCosto = p._costoUnit === 0;
+                  const sinCosto = p._ganancia === null;
                   return `
                   <tr style="background:${i % 2 === 0 ? 'var(--surface)' : 'var(--surface-2)'}">
                     <td style="padding:8px 10px;color:var(--text-strong);font-weight:500">${p._nombre}</td>

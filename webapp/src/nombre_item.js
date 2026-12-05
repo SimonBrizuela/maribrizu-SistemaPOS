@@ -166,3 +166,37 @@ function _cantidadDeLaPresentacion(descripcion) {
   const n = Number(String(m[1]).replace(',', '.'));
   return n > 0 ? n : null;
 }
+
+/**
+ * Lo que costó la mercadería de un renglón vendido, o null si no se sabe.
+ *
+ * En un producto conjunto el `costo` del catálogo es el del contenedor entero
+ * (el rollo de 50 m, el pack de 2.000 gemas), pero el renglón se vende suelto:
+ * "· 50 cm", "· 50 u". Multiplicar el costo del rollo por la cantidad cobraba
+ * 50 rollos por medio metro: el 04-12 la caja daba un costo de $ 9,4 M sobre
+ * $ 1 M vendido y una ganancia de -808 %. Acá se cobra la parte del
+ * contenedor que salió: costo × unidades base ÷ contenido.
+ *
+ * Si es un conjunto vendido suelto y no tiene contenido cargado no hay forma
+ * de saber qué parte del contenedor salió: null (cuenta como "sin costo"),
+ * mejor que un número inventado.
+ */
+export function costoDelRenglon(item, prod) {
+  const { color, descripcion } = parseNombreItem(item?.producto || item?.product_name);
+  const variedad = color && Array.isArray(prod?.conjunto_colores)
+    ? prod.conjunto_colores.find(c => String(c?.color || '').trim().toUpperCase() === color.toUpperCase())
+    : null;
+  const costo = _num(variedad?.costo) > 0 ? _num(variedad.costo) : _num(prod?.costo);
+  if (!(costo > 0)) return null;
+  const cantidad = _num(item?.cantidad) || 1;
+  if (!descripcion || !prod?.es_conjunto) return costo * cantidad;
+
+  const contenido = _num(variedad?.contenido) > 0 ? _num(variedad.contenido) : _num(prod.conjunto_contenido);
+  const unidadTxt = descripcion.replace(/^[\d]+(?:[.,][\d]+)?\s*/, '').trim().toLowerCase();
+  const tipo = CONJ_TIPOS[String(prod.conjunto_tipo || '').toLowerCase()];
+  if (tipo && unidadTxt === `${tipo}(s)`) return costo * cantidad;   // contenedor entero
+  if (!(contenido > 0)) return null;
+  const factor = factorPorUnidad(prod, descripcion);
+  if (factor === null) return null;
+  return costo * unidadesDelRenglon(item, prod) / contenido;
+}
