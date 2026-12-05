@@ -1,8 +1,8 @@
 import { collection, getDocs, query, orderBy, limit, where } from 'firebase/firestore';
 import { openSaleModal } from '../components/modal.js';
 import { getSaleNumberMap, displayNumForVenta } from '../sale_numbers.js';
-import { isVentaVarios2 } from '../config.js';
-import { getCached, peekCache } from '../cache.js';
+import { isVentaVarios2, consultarRapido } from '../config.js';
+import { getCached, peekCache, peekCacheValue } from '../cache.js';
 // Cuánto de cada venta entró en mano y cuánto por transferencia. Gemelo en
 // Python: `pos_system/utils/medios_de_pago.py`.
 import { partesDeVenta } from '../medios_de_pago.js';
@@ -62,19 +62,34 @@ export async function renderTurnos(container, db) {
   `;
 
   // Cargar ventas (últimas 1000) + mapa de numeración, con cache 60s en memoria
-  const [ventas, saleNumMap] = await Promise.all([
+  let [ventas, saleNumMap] = await Promise.all([
     getCached(CACHE_KEY_VENTAS, async () => {
-      // Las ventas ya las tiene el store (mismo orden: created_at desc). Antes
-      // era un getDocs propio de 1000 ventas por el SDK en cada apertura.
-      const todas = await getCached('dashboard:ventas', async () => {
-        const snap = await getDocs(query(collection(db, 'ventas'), orderBy('created_at', 'desc'), limit(1000)));
-        return snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      }, { memOnly: true });
+      // Si el store ya tiene las ventas (mismo orden: created_at desc), de ahí
+      // al instante. Si no, las últimas 1000 por REST: esperar al listener de
+      // las 25.000 tardaba casi un minuto en una pestaña recién abierta, y el
+      // getDocs del SDK hacía cola detrás de él.
+      const enMemoria = peekCacheValue('dashboard:ventas');
+      const todas = Array.isArray(enMemoria) && enMemoria.length
+        ? enMemoria
+        : (await consultarRapido(
+            { coleccion: 'ventas', ordenarPor: 'created_at', descendente: true, limite: 1000 },
+            async () => {
+              const snap = await getDocs(query(collection(db, 'ventas'), orderBy('created_at', 'desc'), limit(1000)));
+              return snap.docs.map(d => ({ id: d.id, datos: d.data() }));
+            },
+          )).map(f => ({ id: f.id, ...f.datos }));
       return todas.slice(0, 1000)
         .filter(v => v.deleted !== true && !isVentaVarios2(v))
         .map(v => ({ ...v, _ts: parseArDate(v.created_at).getTime() }));  // timestamp pre-calculado
     }, { ttl: CACHE_TTL_MS, memOnly: true }),
-    getCached(CACHE_KEY_NUMMAP, () => getSaleNumberMap(db), { ttl: CACHE_TTL_MS, memOnly: true }),
+    // La numeración global necesita TODAS las ventas (el listener del store):
+    // en una pestaña recién abierta tarda. Solo se usa en la columna # del
+    // detalle, así que la pantalla no la espera: sale con el número de la caja
+    // y se repinta cuando llega.
+    Promise.race([
+      getCached(CACHE_KEY_NUMMAP, () => getSaleNumberMap(db), { ttl: CACHE_TTL_MS, memOnly: true }),
+      new Promise(r => setTimeout(() => r(null), 300)),
+    ]),
   ]);
 
   // Rango de fechas por defecto: hoy en hora Argentina
@@ -332,6 +347,15 @@ export async function renderTurnos(container, db) {
   });
 
   // ── Render inicial ────────────────────────────────────────────────────
+  if (!saleNumMap) {
+    saleNumMap = {};
+    getCached(CACHE_KEY_NUMMAP, () => getSaleNumberMap(db), { ttl: CACHE_TTL_MS, memOnly: true })
+      .then(map => {
+        saleNumMap = map || {};
+        if (document.getElementById('filtroDesde')) calcularYRenderizar();
+      })
+      .catch(e => console.warn('[turnos] numeración global', e));
+  }
   calcularYRenderizar();
 }
 
