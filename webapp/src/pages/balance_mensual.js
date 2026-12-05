@@ -9,10 +9,10 @@
 // + autocompletar de ventas reales para meses nuevos. Todo editable a mano.
 // Persiste en control_config/balance vía load/saveBalanceConfig (merge recursivo).
 
-import { loadBalanceConfig, saveBalanceConfig, invalidateBalanceConfig, loadDiasMes, saveDiasMes, invalidateDiasMes, parseArDate, isVentaVarios2, saveControlConfig } from '../config.js';
+import { loadBalanceConfig, saveBalanceConfig, invalidateBalanceConfig, loadDiasMes, saveDiasMes, invalidateDiasMes, parseArDate, isVentaVarios2, saveControlConfig, leerDocFresco } from '../config.js';
 import { BALANCE_SEED } from './balance_seed.js';
-import { getCached, setCacheValue } from '../cache.js';
-import { collection, getDocs, getDoc, getDocFromServer, query, orderBy, limit, doc, setDoc, updateDoc, deleteField, serverTimestamp } from 'firebase/firestore';
+import { getCached, putCacheValue } from '../cache.js';
+import { collection, getDocs, getDoc, query, orderBy, limit, doc, setDoc, updateDoc, deleteField, serverTimestamp } from 'firebase/firestore';
 import { cssVar } from '../theme.js';
 import { confirmDialog, alertDialog, promptDialog } from '../components/dialogs.js';
 import { refreshVencimientos, setPagosMesFromDias } from './calendario_core.js';
@@ -281,17 +281,17 @@ async function docsDeLaCadena() {
 // memoria (el 05-12 una mostraba $ 4,68 M con el server en $ 10,4 M) y la
 // diferencia saldría inventada. Deja los caches al día de paso.
 async function docsDelServer() {
-  const bal = await getDocFromServer(doc(db, 'control_config', 'balance'));
-  if (bal.exists()) {
-    cfg = bal.data();
-    setCacheValue('control_config:balance', cfg);
+  const bal = await leerDocFresco(doc(db, 'control_config', 'balance'));
+  if (bal.existe) {
+    cfg = bal.datos;
+    putCacheValue('control_config:balance', cfg);
   }
   const meses = mesesDeLaCadena();
-  const snaps = await Promise.all(meses.map(ym => getDocFromServer(doc(db, 'control_config', `dias_${ym}`))));
+  const frescos = await Promise.all(meses.map(ym => leerDocFresco(doc(db, 'control_config', `dias_${ym}`))));
   const docs = {};
   meses.forEach((ym, i) => {
-    docs[ym] = snaps[i].exists() ? snaps[i].data() : null;
-    setCacheValue(`control_config:dias_${ym}`, docs[ym]);
+    docs[ym] = frescos[i].existe ? frescos[i].datos : null;
+    putCacheValue(`control_config:dias_${ym}`, docs[ym]);
   });
   return docs;
 }
@@ -1029,11 +1029,9 @@ async function autocrearMesesFaltantes() {
     patch.meses[ym] = { label: mes.label, origen: 'auto' };
   }
   if (!Object.keys(patch.meses).length) return;
-  try {
-    await saveBalanceConfig(db, patch);
-  } catch (err) {
-    console.error('[balance] autocrear meses faltantes', err);
-  }
+  // Sin esperar: la memoria ya tiene los meses y la escritura del SDK puede
+  // hacer cola detrás de los listeners (decenas de segundos en una pestaña nueva).
+  saveBalanceConfig(db, patch).catch(err => console.error('[balance] autocrear meses faltantes', err));
 }
 
 // ── Punto de entrada ──────────────────────────────────────────────────────────
@@ -1046,7 +1044,12 @@ export async function mountBalanceMensual(paneEl, _db) {
   openMeses.clear();
   curDiaYm = curDiaDD = null;   // la vista Día por día arranca siempre en hoy
   paneEl.innerHTML = `<div class="ct-loading"><div class="spinner" style="width:24px;height:24px;border-width:3px"></div></div>`;
-  cfg = await loadBalanceConfig(db);
+  try {
+    cfg = await loadBalanceConfig(db);
+  } catch (err) {
+    errorDeCarga(paneEl, err);
+    return;
+  }
   if (tieneDatos()) await autocrearMesesFaltantes();
   // Precarga el detalle diario de TODOS los meses en paralelo. Sin esto, los
   // renders y agregados que recorren el histórico llamaban loadDiasMes uno por
@@ -1064,33 +1067,41 @@ export async function mountBalanceMensual(paneEl, _db) {
   revalidarDesdeServer();
 }
 
-// La primera pintada sale del cache local (rápida, pero puede estar vieja:
-// otro equipo pudo cargar días o fijar un cierre, y el botón de refresh de la
-// página no toca las keys `control_config:*`). Acá se relee del server en
-// segundo plano el balance y los últimos meses de días; si algo cambió se
-// recalcula la cadena y se repinta la banda — y el cuerpo solo si el usuario
-// no está escribiendo en él (pisar un formulario es peor que un dato viejo).
+// La primera pintada sale del cache (rápida, pero puede estar vieja: otro
+// equipo pudo cargar días o fijar un cierre, o una pestaña guardó un mes que
+// no pudo leer). Acá se relee del server en segundo plano el balance y TODOS
+// los meses de la cadena, por REST (no hace cola detrás de los listeners). Si
+// algo cambió se recalcula la cadena y se repinta la banda — y el cuerpo solo
+// si el usuario no está escribiendo en él (pisar un formulario es peor que un
+// dato viejo). Hasta el 05-12 solo miraba los últimos 3 meses por el SDK: un
+// septiembre guardado vacío quedaba así y la caja daba $ 5 M en vez de $ 10,4 M.
+function estable(v) {
+  if (Array.isArray(v)) return `[${v.map(estable).join(',')}]`;
+  if (v && typeof v === 'object') {
+    if (typeof v.toMillis === 'function') return String(v.toMillis());
+    return `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${estable(v[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(v ?? null);
+}
 async function revalidarDesdeServer() {
   const pane = mountEl;
-  const meses = mesesDeLaCadena().slice(-3);
-  let antes;
+  const meses = mesesDeLaCadena();
+  let antes, docs;
   try {
-    antes = JSON.stringify([cfg, ...await Promise.all(meses.map(ym => loadDiasMes(db, ym)))]);
-    // El getDoc al server también refresca el cache local del SDK: la
-    // relectura cache-first de abajo ya trae lo fresco.
-    await Promise.all([
-      getDoc(doc(db, 'control_config', 'balance')),
-      ...meses.map(ym => getDoc(doc(db, 'control_config', `dias_${ym}`))),
-    ]);
+    antes = estable([cfg, ...await Promise.all(meses.map(ym => loadDiasMes(db, ym).catch(() => null)))]);
+    const bal = await leerDocFresco(doc(db, 'control_config', 'balance'));
+    const frescos = await Promise.all(meses.map(ym => leerDocFresco(doc(db, 'control_config', `dias_${ym}`))));
+    docs = { bal: bal.existe ? bal.datos : null, dias: frescos.map(f => (f.existe ? f.datos : null)) };
   } catch (err) { console.error('[balance] revalidación contra el server', err); return; }
   if (mountEl !== pane || !pane.isConnected) return;   // se navegó a otra página
-  invalidateBalanceConfig();
-  meses.forEach(ym => invalidateDiasMes(ym));
-  const fresh = await loadBalanceConfig(db);
-  const dias = await Promise.all(meses.map(ym => loadDiasMes(db, ym)));
-  if (mountEl !== pane || !pane.isConnected) return;
-  if (JSON.stringify([fresh, ...dias]) === antes) return;   // no cambió nada
-  if (fresh) cfg = fresh;
+  if (docs.bal) putCacheValue('control_config:balance', docs.bal);
+  meses.forEach((ym, i) => putCacheValue(`control_config:dias_${ym}`, docs.dias[i]));
+  if (estable([docs.bal || cfg, ...docs.dias]) === antes) return;   // no cambió nada
+  if (docs.bal) {
+    cfg = docs.bal;
+    // Si la ficha del mes nuevo todavía se está guardando, que no se pierda.
+    if (tieneDatos()) await autocrearMesesFaltantes();
+  }
   try { await recalcularCadena(); } catch (err) { console.error('[balance] cadena de saldos', err); return; }
   refreshCajaBand();
   const body = pane.querySelector('#bal-body');
@@ -1194,14 +1205,36 @@ function renderBody() {
   const scroller = scrollAncestor();
   const sTop = scroller ? scroller.scrollTop : window.scrollY;
   const restore = () => { if (scroller) scroller.scrollTop = sTop; else window.scrollTo(0, sTop); };
-  if (view === 'ganancia') renderGanancia(body);
-  else if (view === 'resumen') renderResumen(body).then(restore);
-  else if (view === 'semana') renderSemana(body);
-  else if (view === 'dia') renderDia(body);
-  else if (view === 'cuentas') renderCuentas(body);
-  else if (view === 'meses') { renderMeses(body); restore(); }
-  else if (view === 'buscar') renderBuscar(body);
-  else { view = 'dia'; renderDia(body); }
+  // Si un mes no se pudo leer, se avisa: mostrarlo vacío daría números falsos.
+  const correr = fn => {
+    try {
+      const p = fn(body);
+      if (p && typeof p.catch === 'function') return p.catch(err => errorDeCarga(body, err));
+    } catch (err) { errorDeCarga(body, err); }
+    return Promise.resolve();
+  };
+  if (view === 'ganancia') correr(renderGanancia);
+  else if (view === 'resumen') correr(renderResumen).then(restore);
+  else if (view === 'semana') correr(renderSemana);
+  else if (view === 'dia') correr(renderDia);
+  else if (view === 'cuentas') correr(renderCuentas);
+  else if (view === 'meses') { correr(renderMeses); restore(); }
+  else if (view === 'buscar') correr(renderBuscar);
+  else { view = 'dia'; correr(renderDia); }
+}
+function errorDeCarga(el, err) {
+  console.error('[balance] no se pudo leer', err);
+  if (!el || !el.isConnected) return;
+  el.innerHTML = `
+    <div class="bal-error-carga">
+      <span class="material-icons">cloud_off</span>
+      <div><b>No se pudieron traer los datos del servidor.</b> Revisá la conexión.
+        No se muestran números a medias para no confundir.</div>
+      <button type="button" class="bal-btn" data-reintentar><span class="material-icons">refresh</span> Reintentar</button>
+    </div>`;
+  el.querySelector('[data-reintentar]').addEventListener('click', () => {
+    if (el.id === 'bal-body') renderBody(); else mountBalanceMensual(el, db);
+  });
 }
 
 // Suma las compras de un mes por rubro de la lista del RESUMEN (nombre
