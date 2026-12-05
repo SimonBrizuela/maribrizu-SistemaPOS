@@ -1,6 +1,6 @@
 import { collection, getDocs, query, orderBy, where, limit } from 'firebase/firestore';
 import { openSaleModal } from '../components/modal.js';
-import { getCached } from '../cache.js';
+import { getCached, peekCacheValue } from '../cache.js';
 import { getFechaInicio, fechaDMYtoYMD, isItemVarios2 } from '../config.js';
 import { getSaleNumberMap, displayNumForItem } from '../sale_numbers.js';
 // Una venta con Pago Mixto deja una parte en el cajón y otra en el banco:
@@ -397,6 +397,14 @@ export async function renderHistorial(container, db) {
         if (!pcId) return docs[0];
         return docs.find(d => (d.data().pc_id || '') === pcId) || docs[0];
       };
+      // Primero en las ventas que ya tiene el store: al instante. La consulta
+      // por el SDK hacía cola detrás de los listeners (5 a 40 s sin respuesta).
+      const enMemoria = peekCacheValue('dashboard:ventas');
+      if (Array.isArray(enMemoria)) {
+        const iguales = enMemoria.filter(v => String(v.sale_id) === String(ventaId));
+        const venta = (pcId && iguales.find(v => (v.pc_id || '') === pcId)) || iguales[0];
+        if (venta) { openSaleModal(venta, db); return; }
+      }
       try {
         const snap = await getDocs(query(collection(db, 'ventas'), where('sale_id', '==', parseInt(ventaId))));
         if (!snap.empty) {

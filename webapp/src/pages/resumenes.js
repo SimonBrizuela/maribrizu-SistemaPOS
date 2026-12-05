@@ -71,10 +71,12 @@ export async function renderResumenes(container, db) {
         return { ...data, _pc_id: pcId };
       });
     }, { ttl: 60 * 1000 }),
-    getCached('ventas:lista', async () => {
+    // Todas las ventas del store: `ventas:lista` son solo las últimas 500 y los
+    // descuentos de los meses anteriores salían en $ 0.
+    getCached('dashboard:ventas', async () => {
       const snap = await getDocs(query(collection(db, 'ventas'), orderBy('created_at', 'desc')));
       return snap.docs.map(d => ({ id: d.id, ...d.data() }));
-    }),
+    }, { memOnly: true }),
   ]);
 
   const fechaInicio = new Date(fechaInicioStr + 'T00:00:00-03:00');
@@ -374,13 +376,19 @@ export async function renderResumenes(container, db) {
 
     try {
       const [ventasRaw, ventasDiaRaw, saleNumMap] = await Promise.all([
-        getCached('ventas:lista', async () => {
+        // Lo que ya tiene el store: todas las ventas (antes, las últimas 500) y
+        // los renglones con su PC. Antes eran dos descargas completas de
+        // ventas_por_dia por clic, por el SDK.
+        getCached('dashboard:ventas', async () => {
           const snap = await getDocs(query(collection(db, 'ventas'), orderBy('created_at', 'desc')));
           return snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        }),
-        getCached('historial:ventas_dia', async () => {
-          const snap = await getDocs(query(collection(db, 'ventas_por_dia'), orderBy('fecha', 'desc')));
-          return snap.docs.map(d => d.data());
+        }, { memOnly: true }),
+        getCached('historial:ventas_dia:v3', async () => {
+          const snap = await getDocs(query(collection(db, 'ventas_por_dia'), orderBy('fecha_dt', 'desc')));
+          return snap.docs.map(d => {
+            const parts = d.id.split('_');
+            return { ...d.data(), _pc_id: parts.length >= 3 ? parts.slice(0, -2).join('_') : '' };
+          });
         }),
         getSaleNumberMap(db),
       ]);
@@ -398,14 +406,11 @@ export async function renderResumenes(container, db) {
       // ventasDiaRaw tiene doc.id disponible; ventasDia (ya filtrado) lo perdió, pero como solo
       // se usa el saleId de v.sale_id de ventas, reconstruimos el map desde el snapshot crudo.
       const itemsPorVenta = {};
-      const snapItems = await getDocs(query(collection(db, 'ventas_por_dia'), orderBy('fecha', 'desc')));
-      snapItems.docs.forEach(d => {
-        const data = d.data();
+      ventasDiaRaw.forEach(data => {
         if (data.deleted === true) return;
         if (isItemVarios2(data)) return;
         if ((data.fecha || '').split('/').reverse().join('-') < fechaInicioStr) return;
-        const parts = d.id.split('_');
-        const pcId  = parts.length >= 3 ? parts.slice(0, -2).join('_') : '';
+        const pcId  = data._pc_id || '';
         const key   = pcId ? `${pcId}_${data.num_venta}` : String(data.num_venta);
         if (!itemsPorVenta[key]) itemsPorVenta[key] = [];
         itemsPorVenta[key].push(data);

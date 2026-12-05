@@ -17,11 +17,15 @@ export async function renderProductos(container, db) {
 
   // El ranking se recalcula desde `ventas_por_dia` filtradas por fecha_inicio,
   // porque `productos_mas_vendidos` es un agregado histórico que incluye datos viejos.
-  const itemsVentas = await getCached('productos:items_rich', async () => {
-    // orderBy por fecha_dt (Timestamp): el string `fecha` + limit recortaba el mes nuevo.
-    const snap = await getDocs(query(collection(db, 'ventas_por_dia'), orderBy('fecha_dt', 'desc'), limit(5000)));
-    return snap.docs.map(d => d.data());
-  }, { ttl: 5 * 60 * 1000, memOnly: true });
+  // Todos los renglones desde fecha_inicio (los del store). Hasta el 05-12 eran
+  // los últimos 5000 (unas 3 semanas): el ranking decía "desde el inicio" y no.
+  const itemsVentas = await getCached('historial:ventas_dia:v3', async () => {
+    const snap = await getDocs(query(collection(db, 'ventas_por_dia'), orderBy('fecha_dt', 'desc')));
+    return snap.docs.map(d => {
+      const parts = d.id.split('_');
+      return { ...d.data(), _pc_id: parts.length >= 3 ? parts.slice(0, -2).join('_') : '' };
+    });
+  });
 
   // El catálogo, para traducir las presentaciones ("1 pack(s)" son 500 hojas).
   // Se toma del store si ya está; si no, el ranking sale igual y sólo queda sin

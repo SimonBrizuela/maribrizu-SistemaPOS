@@ -22,6 +22,7 @@ import {
   doc, query, where, orderBy, writeBatch, serverTimestamp, onSnapshot,
 } from 'firebase/firestore';
 import { getCached, invalidateCacheByPrefix } from '../cache.js';
+import { leerDocRapido, consultarRapido } from '../config.js';
 import { confirmDialog, alertDialog, promptDialog } from '../components/dialogs.js';
 
 // ── Constantes ───────────────────────────────────────────────────────────────
@@ -285,10 +286,12 @@ function _resumenAtributos(atributos) {
 }
 
 async function cargarRubros(db) {
+  // Cache local, REST o SDK: el getDoc solo hacía cola detrás de los listeners
+  // y la pantalla esperaba esto antes de pintar. Solo se lee (para elegir).
   try {
-    const snap = await getDoc(doc(db, 'config', 'rubros'));
-    if (snap.exists() && Array.isArray(snap.data().lista) && snap.data().lista.length) {
-      _state.rubros = snap.data().lista.slice();
+    const datos = await leerDocRapido(doc(db, 'config', 'rubros'), { etiqueta: 'config/rubros', vacio: null });
+    if (Array.isArray(datos?.lista) && datos.lista.length) {
+      _state.rubros = datos.lista.slice();
     }
   } catch (e) { /* mantiene defaults */ }
 }
@@ -677,8 +680,11 @@ async function renderListaCategorias(db) {
 
   try {
     _state.productos = await getCached('mp:productos', async () => {
-      const snap = await getDocs(query(collection(db, COL_PROD), orderBy('nombre')));
-      return snap.docs.map(d => ({ _id: d.id, ...d.data() }));
+      const filas = await consultarRapido({ coleccion: COL_PROD, ordenarPor: 'nombre' }, async () => {
+        const snap = await getDocs(query(collection(db, COL_PROD), orderBy('nombre')));
+        return snap.docs.map(d => ({ id: d.id, datos: d.data() }));
+      });
+      return filas.map(f => ({ _id: f.id, ...f.datos }));
     }, { ttl: 60000, memOnly: true });
     // Conteo de variantes por categoría — onenshot, sin bloquear UI
     cargarConteoVariantes(db, _state.productos);
@@ -716,6 +722,20 @@ async function renderListaCategorias(db) {
 }
 
 async function cargarConteoVariantes(db, productos) {
+  // Una sola consulta por REST con solo `product_id`, contada acá. Antes era
+  // una consulta por categoría, una detrás de la otra.
+  const nodos = await consultarRapido({ coleccion: COL_NODES, campos: ['product_id'] }, async () => null)
+    .catch(() => null);
+  if (nodos) {
+    const cuenta = {};
+    nodos.forEach(n => { const k = n.datos?.product_id; if (k) cuenta[k] = (cuenta[k] || 0) + 1; });
+    for (const p of productos) {
+      const n = cuenta[p._id] || 0;
+      const el = document.querySelector(`[data-cat-count="${p._id}"]`);
+      if (el) el.textContent = `${n} ${n === 1 ? 'variante' : 'variantes'}`;
+    }
+    return;
+  }
   for (const p of productos) {
     try {
       const snap = await getCached(`mp:count:${p._id}`, async () => {

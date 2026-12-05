@@ -28,7 +28,7 @@
  */
 import { collection, doc, getDoc, getDocs, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { getCached, peekCacheValue } from '../cache.js';
-import { leerDocRapido } from '../config.js';
+import { leerDocRapido, consultarRapido } from '../config.js';
 import { onStoreChange } from '../store.js';
 import { alertDialog, confirmDialog, escHtml, verFotoGrande } from '../components/dialogs.js';
 import { mostrarToast, cerrarToast } from '../components/toasts.js';
@@ -239,7 +239,7 @@ async function leerPublicacionDeLaTienda() {
     // Cache-first: un getDoc suelto al server queda encolado detrás de los
     // listeners grandes del store y gatea el pintado de la pantalla.
     const datos = await leerDocRapido(doc(_db, 'tienda_config', 'publicacion'),
-                                      { etiqueta: 'tienda_config/publicacion', vacio: {} });
+                                      { etiqueta: 'tienda_config/publicacion', vacio: {}, estricto: true });
     const excluidos = datos?.subrubros_excluidos;
     return {
       rubros: Array.isArray(datos?.rubros)
@@ -250,6 +250,15 @@ async function leerPublicacionDeLaTienda() {
 }
 
 async function traerPedidas() {
+  // Por REST primero: el getDocs del SDK hacía cola detrás de los listeners y
+  // la lista no aparecía hasta que volvía. Misma forma que un doc del SDK.
+  // (La REST deja afuera los que no tienen `pedido_en`, igual que la consulta
+  // ordenada; el listener de abajo los trae igual.)
+  const filas = await consultarRapido(
+    { coleccion: 'tienda_fotos_pedidas', ordenarPor: 'pedido_en', descendente: true },
+    async () => null,
+  ).catch(() => null);
+  if (filas) return filas.map(f => ({ id: f.id, data: () => f.datos }));
   // Ordenar por fecha necesita que todos los documentos tengan el campo. Ante
   // cualquier problema se cae a traer todo sin orden y se ordena en memoria.
   try {

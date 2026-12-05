@@ -8,7 +8,7 @@
 
 import { collection, addDoc, getDocs, query, orderBy, limit } from 'firebase/firestore';
 import { getCached, invalidateCache } from '../cache.js';
-import { leerDocRapido } from '../config.js';
+import { leerDocRapido, consultarRapido } from '../config.js';
 import { alertDialog } from '../components/dialogs.js';
 
 async function loadCatalogo(db) {
@@ -596,10 +596,15 @@ async function loadHistorial(db, container) {
   el.innerHTML = '<div class="loader"><div class="spinner"></div><span>Cargando...</span></div>';
   try {
     HIST_STATE.all = await getCached('facturas:all:2000', async () => {
-      const snap = await getDocs(query(collection(db, 'facturas'), orderBy('created_at', 'desc'), limit(2000)));
-      const arr = [];
-      snap.forEach(d => arr.push({ id: d.id, ...d.data() }));
-      return arr;
+      // Por REST, con el SDK de respaldo (el getDocs solo hacía cola).
+      const filas = await consultarRapido(
+        { coleccion: 'facturas', ordenarPor: 'created_at', descendente: true, limite: 2000 },
+        async () => {
+          const snap = await getDocs(query(collection(db, 'facturas'), orderBy('created_at', 'desc'), limit(2000)));
+          return snap.docs.map(d => ({ id: d.id, datos: d.data() }));
+        },
+      );
+      return filas.map(f => ({ id: f.id, ...f.datos }));
     }, { ttl: 60 * 1000 });
 
     if (!HIST_STATE.all.length) {
