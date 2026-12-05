@@ -1508,7 +1508,7 @@ export function openCierreModal(c, catByName, gastosAll, db, onSaved, ctx = {}) 
           ${itemsSinCosto > 0 ? `
           <div style="background:var(--tint-yellow-bg);border:1px solid var(--border);border-radius:8px;padding:8px 12px;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--tint-orange-fg);margin-top:10px">
             <span class="material-icons" style="font-size:16px;color:var(--tint-orange-fg)">warning</span>
-            <span><b>${itemsSinCosto}</b> producto${itemsSinCosto===1?'':'s'} sin costo cargado ($${fmt(ingresoSinCosto)} en ventas). Cargalos en Control Total para mejorar el calculo.</span>
+            <span><b>${itemsSinCosto}</b> producto${itemsSinCosto===1?'':'s'} sin costo cargado ($${fmt(ingresoSinCosto)} en ventas). Cargales el costo en el Catálogo.</span>
           </div>` : ''}
         </div>
 
