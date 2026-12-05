@@ -125,8 +125,10 @@ async function leerPublicacionDeLaTienda(db) {
   return getCached('tienda:publicacion', async () => {
     // Cache-first: un getDoc suelto al server queda encolado detrás de los
     // listeners grandes del store, y este doc gatea el pintado de la pantalla.
+    // Estricto: con `{}` por una lectura fallida todo se veía "fuera de la
+    // tienda" durante un minuto.
     const datos = await leerDocRapido(doc(db, 'tienda_config', 'publicacion'),
-                                      { etiqueta: 'tienda_config/publicacion', vacio: {} });
+                                      { etiqueta: 'tienda_config/publicacion', vacio: {}, estricto: true });
     const lista = datos?.rubros;
     const excluidos = datos?.subrubros_excluidos;
     return {
@@ -1825,13 +1827,29 @@ export async function renderTiendaCatalogo(container, db) {
 
   // `catalogo:all` lo mantiene vivo el store; el fetcher es el plan B para
   // cuando todavía no llegó el primer snapshot.
-  const [catalogo, publicacion] = await Promise.all([
-    getCached('catalogo:all', async () => {
-      const snap = await getDocs(query(collection(db, 'catalogo'), orderBy('nombre')));
-      return snap.docs.map(d => ({ ...d.data(), doc_id: d.id }));
-    }, { ttl: 10 * 60 * 1000, memOnly: true }),
-    leerPublicacionDeLaTienda(db),
-  ]);
+  let catalogo, publicacion;
+  try {
+    [catalogo, publicacion] = await Promise.all([
+      getCached('catalogo:all', async () => {
+        const snap = await getDocs(query(collection(db, 'catalogo'), orderBy('nombre')));
+        return snap.docs.map(d => ({ ...d.data(), doc_id: d.id }));
+      }, { ttl: 10 * 60 * 1000, memOnly: true }),
+      leerPublicacionDeLaTienda(db),
+    ]);
+  } catch (err) {
+    console.error('[tienda] no se pudo leer qué se publica', err);
+    const lista = document.getElementById('tiendaLista');
+    if (!lista) return;
+    lista.innerHTML = `
+      <div class="bal-error-carga">
+        <span class="material-icons">cloud_off</span>
+        <div><b>No se pudo traer qué rubros salen a la tienda.</b> Revisá la conexión.
+          No se muestra la lista para no marcar todo como "fuera de la tienda".</div>
+        <button type="button" class="bal-btn" data-reintentar><span class="material-icons">refresh</span> Reintentar</button>
+      </div>`;
+    lista.querySelector('[data-reintentar]').addEventListener('click', () => renderTiendaCatalogo(container, db));
+    return;
+  }
 
   const habilitados = publicacion.rubros;
   _rubrosHabilitados = habilitados;

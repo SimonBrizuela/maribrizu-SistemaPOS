@@ -22,9 +22,10 @@
  */
 
 import {
-  collection, addDoc, doc, updateDoc, serverTimestamp, writeBatch
+  collection, addDoc, doc, updateDoc, serverTimestamp, writeBatch, getDocs, query, orderBy
 } from 'firebase/firestore';
 import { getCached, peekCacheValue } from '../cache.js';
+import { consultarRapido } from '../config.js';
 import { onStoreChange } from '../store.js';
 import { confirmDialog, alertDialog, escHtml } from '../components/dialogs.js';
 
@@ -478,14 +479,27 @@ function totalesCliente(items, pagos, cliente) {
   };
 }
 
+/** Una colección del fiado con la forma del store, sin los borrados. */
+async function fiadoDelServidor(db, coleccion) {
+  const filas = await consultarRapido({ coleccion }, async () => {
+    const snap = await getDocs(collection(db, coleccion));
+    return snap.docs.map(d => ({ id: d.id, datos: d.data() }));
+  });
+  return filas
+    .map(f => ({ id: f.id, ...f.datos, doc_id: f.id }))
+    .filter(d => d.deleted !== true);
+}
+
 // ── Render ────────────────────────────────────────────────────────────────────
 export async function renderFiados(container, db) {
   container.innerHTML = shell();
 
+  // Del store. Si su listener tarda (pestaña recién abierta), el respaldo trae
+  // lo de verdad por REST: antes era `[]` y se veía "sin clientes, deuda $ 0".
   const [clientes, items, pagos] = await Promise.all([
-    getCached('fiado:clientes', async () => []),
-    getCached('fiado:items',    async () => []),
-    getCached('fiado:pagos',    async () => []),
+    getCached('fiado:clientes', () => fiadoDelServidor(db, 'fiado_clientes')),
+    getCached('fiado:items',    () => fiadoDelServidor(db, 'fiado_items')),
+    getCached('fiado:pagos',    () => fiadoDelServidor(db, 'fiado_pagos')),
   ]);
 
   const estado = { db, clientes, items, pagos };
@@ -1108,7 +1122,10 @@ async function abrirModalCarga(estado, cliente) {
 
   let catalogo = [];
   try {
-    catalogo = await getCached('catalogo:all', async () => []);
+    catalogo = await getCached('catalogo:all', async () => {
+      const snap = await getDocs(query(collection(estado.db, 'catalogo'), orderBy('nombre')));
+      return snap.docs.map(d => ({ ...d.data(), doc_id: d.id }));
+    }, { ttl: 10 * 60 * 1000, memOnly: true });
   } catch (_) { catalogo = []; }
   const indice = armarIndice(catalogo);
 

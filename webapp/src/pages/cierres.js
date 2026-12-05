@@ -1,7 +1,7 @@
 import { collection, getDocs, query, orderBy, where, limit, doc, updateDoc, setDoc, getDoc, runTransaction, Timestamp, writeBatch } from 'firebase/firestore';
 import { getCached, invalidateCache, peekCacheValue } from '../cache.js';
 import { onStoreChange } from '../store.js';
-import { getFechaInicioDate, getFechaInicio, isVentaVarios2, isItemVarios2, fechaDMYtoYMD } from '../config.js';
+import { getFechaInicioDate, getFechaInicio, isVentaVarios2, isItemVarios2, fechaDMYtoYMD, consultarRapido } from '../config.js';
 import { confirmDialog, alertDialog, escHtml } from '../components/dialogs.js';
 // Separar una caja que quedó con dos días adentro: la cuenta de los días y el
 // plan de cómo queda cada caja viven aparte, sin Firestore ni DOM, para poder
@@ -1118,11 +1118,20 @@ export function openAbrirCajaModal(db, sugerenciaId, onDone) {
       // Las queries con collection() no se permiten dentro de runTransaction
       // (solo tx.get sobre un documento). El lock fuerte se hace sobre
       // caja_activa/current dentro de la transaction.
+      // Por REST primero (no hace cola detrás de los listeners); si falla, el
+      // SDK; si fallan los dos, la sugerencia. La transacción igual verifica
+      // abajo que ese número no exista.
       let nextId = sugerenciaId;
       try {
-        const cierresSnap = await getDocs(query(collection(db, 'cierres_caja'), orderBy('register_id', 'desc'), limit(1)));
-        if (!cierresSnap.empty) {
-          const top = parseInt(cierresSnap.docs[0].data().register_id);
+        const filas = await consultarRapido(
+          { coleccion: 'cierres_caja', ordenarPor: 'register_id', descendente: true, limite: 1 },
+          async () => {
+            const snap = await getDocs(query(collection(db, 'cierres_caja'), orderBy('register_id', 'desc'), limit(1)));
+            return snap.docs.map(d => ({ id: d.id, datos: d.data() }));
+          },
+        );
+        if (filas.length) {
+          const top = parseInt(filas[0].datos.register_id);
           if (Number.isFinite(top)) nextId = Math.max(nextId, top + 1);
         }
       } catch (_) { /* si falla, usamos sugerenciaId */ }
@@ -1137,6 +1146,12 @@ export function openAbrirCajaModal(db, sugerenciaId, onDone) {
           if (data.status === 'open') {
             throw new Error(`Ya hay una caja abierta (#${data.id}) — refrescá la página.`);
           }
+        }
+        // Que el número no esté usado: con la sugerencia de respaldo podía
+        // caer sobre un cierre existente y pisarlo.
+        const yaExiste = await tx.get(doc(db, 'cierres_caja', String(nextId)));
+        if (yaExiste.exists()) {
+          throw new Error(`La caja #${nextId} ya existe — refrescá la página y probá de nuevo.`);
         }
 
         // Escritura 1: caja_activa/current → dispara listener apertura en PCs

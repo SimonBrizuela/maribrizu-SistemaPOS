@@ -18,6 +18,7 @@ import {
   sugerirCantidad, valorizarStock, validarInventario,
 } from '../inventario_resumen.js';
 import { alertDialog, promptDialog, elegirDialog } from '../components/dialogs.js';
+import { leerDocFresco } from '../config.js';
 import {
   TIPOS_BULTO, bultoDe, labelTipo, aUnidades, aUnidadesEstable, aBultos, textoBultos, alertaPorBulto,
 } from '../bulto.js';
@@ -1463,10 +1464,25 @@ export async function renderCatalogo(container, db) {
     } catch(e) {}
   }
 
-  async function guardarRubros() {
+  // Se guarda la lista entera, así que antes de cambiarla se relee la del
+  // servidor (REST, sin cola): si la carga había fallado, RUBROS tenía los de
+  // fábrica y agregar uno pisaba las secciones reales. También así no se
+  // pierde una sección que otra PC agregó recién. Devuelve false si no pudo.
+  async function guardarRubros(cambio) {
     try {
+      const fresco = await leerDocFresco(doc(db, 'config', 'rubros'));
+      if (fresco.existe && Array.isArray(fresco.datos?.lista)) {
+        RUBROS.length = 0;
+        fresco.datos.lista.forEach(r => RUBROS.push(r));
+      }
+      cambio();
       await setDoc(doc(db, 'config', 'rubros'), { lista: [...RUBROS] });
-    } catch(e) {}
+      return true;
+    } catch (e) {
+      console.error('[catalogo] secciones', e);
+      alertDialog({ title: 'No se pudo guardar', message: 'No se pudieron leer o guardar las secciones. Revisá la conexión y probá de nuevo.', type: 'error' });
+      return false;
+    }
   }
   let rubroActivo = 'TODOS';
 
@@ -1650,9 +1666,11 @@ export async function renderCatalogo(container, db) {
           btn.addEventListener('click', async () => {
             const rubro = btn.dataset.rubro;
             if (!await confirmModal({ title: 'Eliminar sección', message: `¿Eliminar la sección <b>"${_escHtml(rubro)}"</b>?`, confirmText: 'Eliminar', danger: true })) return;
-            const idx = RUBROS.indexOf(rubro);
-            if (idx !== -1) RUBROS.splice(idx, 1);
-            await guardarRubros();
+            const ok = await guardarRubros(() => {
+              const idx = RUBROS.indexOf(rubro);
+              if (idx !== -1) RUBROS.splice(idx, 1);
+            });
+            if (!ok) return;
             // Si estaba activo, volver a Todos
             if (rubroActivo === rubro) {
               rubroActivo = 'TODOS';
@@ -1669,8 +1687,8 @@ export async function renderCatalogo(container, db) {
           const val = document.getElementById('nuevoRubroInput').value.trim().toUpperCase();
           if (!val) return;
           if (RUBROS.includes(val)) { alertDialog({ title: 'Sección duplicada', message: 'Esa sección ya existe.', type: 'warning' }); return; }
-          RUBROS.push(val);
-          await guardarRubros();
+          const ok = await guardarRubros(() => { if (!RUBROS.includes(val)) RUBROS.push(val); });
+          if (!ok) return;
           reRenderRubroBar();
           renderRubrosModal();
         });
@@ -9492,13 +9510,19 @@ export async function renderCatalogo(container, db) {
     try {
       const { getDocs: gd, collection: col, query: q, where } = await import('firebase/firestore');
       const nombreLower = (p.nombre || '').toLowerCase();
-      const snap = await getDocs(query(
-        collection(db, 'ventas_por_dia'),
-        orderBy('fecha', 'desc')
-      ));
+      // Los renglones que ya tiene el store (desde fecha_inicio, el más nuevo
+      // primero). Antes era una descarga completa de 56.000 docs por el SDK
+      // cada vez que se abría un producto, ordenada por el texto DD/MM/YYYY:
+      // la "última venta" podía ser cualquiera.
+      const renglones = await getCached('historial:ventas_dia:v3', async () => {
+        const snap = await getDocs(query(collection(db, 'ventas_por_dia'), orderBy('fecha_dt', 'desc')));
+        return snap.docs.map(d => {
+          const parts = d.id.split('_');
+          return { ...d.data(), _pc_id: parts.length >= 3 ? parts.slice(0, -2).join('_') : '' };
+        });
+      });
 
-      const ventasProd = snap.docs
-        .map(d => d.data())
+      const ventasProd = renglones
         .filter(v => (v.producto || '').toLowerCase().includes(nombreLower.substring(0, 20)));
 
       const totalUnidades = ventasProd.reduce((s, v) => s + (v.cantidad || 1), 0);
@@ -9970,8 +9994,14 @@ export async function renderCatalogo(container, db) {
     let ventasPorDia = {}, ventasPorMes = {};
     let prodVentas = {};
     try {
-      const snap = await getDocs(query(collection(db, 'ventas_por_dia'), orderBy('fecha','desc')));
-      ventasReales = snap.docs.map(d => d.data());
+      // Del store, como el resto del panel (antes, 56.000 docs por el SDK).
+      ventasReales = await getCached('historial:ventas_dia:v3', async () => {
+        const snap = await getDocs(query(collection(db, 'ventas_por_dia'), orderBy('fecha_dt', 'desc')));
+        return snap.docs.map(d => {
+          const parts = d.id.split('_');
+          return { ...d.data(), _pc_id: parts.length >= 3 ? parts.slice(0, -2).join('_') : '' };
+        });
+      });
       totalVendidoReal = ventasReales.reduce((s,v) => s+(v.cantidad||1), 0);
       totalIngresosReal = ventasReales.reduce((s,v) => s+(v.subtotal||0), 0);
 
