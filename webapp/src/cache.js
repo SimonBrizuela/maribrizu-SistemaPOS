@@ -88,6 +88,17 @@ export function setCacheValue(key, data) {
 }
 
 /**
+ * Guarda un dato recién traído del server en una key normal (no pinned), con
+ * su TTL, en memoria y en localStorage: lo mismo que deja getCached después de
+ * un fetch. Para quien relee por su cuenta (revalidación del Balance).
+ */
+export function putCacheValue(key, data, ttl = DEFAULT_TTL) {
+  const entry = { data, ts: Date.now(), ttl };
+  _mem[key] = entry;
+  try { localStorage.setItem(LS_PREFIX + key, JSON.stringify(entry)); } catch (_) {}
+}
+
+/**
  * Lee sincrónicamente lo que haya en memoria para una key (o undefined).
  * No mira TTL — pensado para páginas que quieran pintar al toque desde el store.
  */

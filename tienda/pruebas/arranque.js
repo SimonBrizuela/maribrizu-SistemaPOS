@@ -25,3 +25,18 @@ globalThis.localStorage = new Almacen();
 // global, que es lo que es en el navegador. Lo que necesite pantalla de verdad
 // —las 33 paginas— se prueba con jsdom, no con esto.
 if (!globalThis.window) globalThis.window = globalThis;
+
+// Sin red hacia Firestore en las pruebas.
+//
+// El panel lee por la REST de Firestore antes que por el SDK (no hace cola
+// detrás de los listeners). En una prueba eso saldría a internet con un token
+// falso: lento, y con relojes falsos la espera nunca vence. Acá la REST "no
+// responde" y el código cae al SDK falso de cada prueba. La prueba que quiera
+// ejercitar la REST pisa `fetch` con su propia versión.
+const fetchReal = globalThis.fetch;
+globalThis.fetch = (url, ...resto) => {
+  if (String(url).includes('firestore.googleapis.com')) {
+    return Promise.reject(new Error('sin red hacia Firestore en las pruebas'));
+  }
+  return fetchReal ? fetchReal(url, ...resto) : Promise.reject(new Error('sin fetch'));
+};

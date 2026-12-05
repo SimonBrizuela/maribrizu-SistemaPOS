@@ -1,4 +1,4 @@
-import { doc, getDoc, getDocFromCache, setDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, getDocFromCache, getDocFromServer, setDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
 import { getCached, invalidateCache, setCacheValue } from './cache.js';
 
 // Default: 2026-04-18 — día que empezamos a usar el sistema en serio.
@@ -13,35 +13,13 @@ const DEFAULT_FECHA_INICIO = '2026-04-18';
 const CFG_KEY = 'control_config:settings';
 
 export async function loadControlConfig(db) {
-  return getCached(CFG_KEY, async () => {
-    console.log('[config] getDoc(control_config/settings)');
-    const _t0 = performance.now();
-    const ref = doc(db, 'control_config', 'settings');
-    try {
-      // Cache-first: el doc ya vive en el IndexedDB del SDK; leerlo de ahí es
-      // ~50ms, ir al server es ~2s. Y este doc GATEA el arranque —
-      // ventas_por_dia y ventas (dateBounded) esperan la fecha_inicio de acá
-      // antes de abrir sus listeners, así que esos 2s se pagaban en CADA
-      // apertura. Revalidamos contra el server en segundo plano (sin bloquear)
-      // para no perder frescura si cambió desde otra PC.
-      let snap;
-      try {
-        snap = await getDocFromCache(ref);
-        console.log(`[config] ✓ control_config (cache) en ${(performance.now() - _t0).toFixed(0)}ms`);
-        getDoc(ref)
-          .then(fresh => { if (fresh.exists()) setCacheValue(CFG_KEY, fresh.data()); })
-          .catch(() => {});
-      } catch (_) {
-        // No estaba en cache local (primer uso / cache limpio) → server.
-        snap = await getDoc(ref);
-        console.log(`[config] ✓ control_config (server) en ${(performance.now() - _t0).toFixed(0)}ms (exists=${snap.exists()})`);
-      }
-      if (snap.exists()) return snap.data();
-    } catch (err) {
-      console.error(`[config] ✗ control_config error en ${(performance.now() - _t0).toFixed(0)}ms:`, err);
-    }
-    return {};
-  }, { ttl: 15 * 60 * 1000 });
+  // Este doc GATEA el arranque: ventas_por_dia y ventas (dateBounded) esperan
+  // la fecha_inicio de acá antes de abrir sus listeners. Cache local del SDK
+  // si lo tiene; si no, REST (no hace cola: en una pestaña nueva el getDoc del
+  // SDK tardaba 5-14 s). Si no se pudo leer, `{}` como siempre.
+  return getCached(CFG_KEY, () => leerDocRapido(doc(db, 'control_config', 'settings'), {
+    cacheKey: CFG_KEY, vacio: {}, etiqueta: 'control_config/settings',
+  }), { ttl: 15 * 60 * 1000 });
 }
 
 export async function saveControlConfig(db, config) {
@@ -67,7 +45,52 @@ export async function saveControlConfig(db, config) {
  * @param {*} vacio         qué devolver si el doc no existe o falla
  */
 async function leerConfigDoc(db, docId, cacheKey, vacio = null) {
-  return leerDocRapido(doc(db, 'control_config', docId), { cacheKey, vacio, etiqueta: docId });
+  // Estricto: si no se pudo leer, falla en vez de devolver `vacio`. Un mes de
+  // días que no se pudo leer NO es un mes vacío: el 05-12 se guardaron 25
+  // meses como `null` y la Caja actual mostró $ 5 M con $ 10,4 M en la base.
+  return leerDocRapido(doc(db, 'control_config', docId), { cacheKey, vacio, etiqueta: docId, estricto: true });
+}
+
+// Los Timestamp de la REST llegan como Date; el SDK los da como Timestamp.
+// Se convierten para que quien lee no note por dónde vino el dato.
+function comoSdk(v) {
+  if (v instanceof Date) return Timestamp.fromDate(v);
+  if (Array.isArray(v)) return v.map(comoSdk);
+  if (v && typeof v === 'object') {
+    const out = {};
+    for (const k in v) out[k] = comoSdk(v[k]);
+    return out;
+  }
+  return v;
+}
+
+/**
+ * Un doc directo del servidor por la API REST de Firestore, con la sesión.
+ * No pasa por la cola del SDK (que espera detrás de los listeners grandes:
+ * medido 7 s para el balance y 30-40 s para los listeners en una pestaña
+ * nueva) y no mira ningún cache. Devuelve `{ existe, datos }`, o `null` si la
+ * REST no respondió.
+ */
+export async function leerDocDelServidor(ref) {
+  try {
+    const { leerDocRest } = await import('./tienda_espejo.js');
+    const r = await leerDocRest(ref.parent.id, ref.id, null, { conSesion: true });
+    if (!r) return null;
+    return { existe: r.existe, datos: r.existe ? comoSdk(r.datos) : null };
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * Lo que hay en el servidor ahora: REST, y si no responde el SDK desde el
+ * servidor. Tira error si ninguno pudo: nunca inventa un "no existe".
+ */
+export async function leerDocFresco(ref) {
+  const rest = await leerDocDelServidor(ref);
+  if (rest) return rest;
+  const snap = await getDocFromServer(ref);
+  return { existe: snap.exists(), datos: snap.exists() ? snap.data() : null };
 }
 
 /**
@@ -78,43 +101,61 @@ async function leerConfigDoc(db, docId, cacheKey, vacio = null) {
  * `control_config`. Todos caían en el mismo pozo — un getDoc al server encolado
  * detrás de los listeners grandes— y todos gatean el pintado de su pantalla.
  *
+ * Orden: el cache local del SDK (si tiene el doc), la REST (rápida, no hace
+ * cola) y por último el getDoc del SDK. Un "no existe" del cache local no se
+ * cree: puede ser de antes de que el doc se creara.
+ *
  * `alRevalidar` es para el caso en que la copia del server llega distinta de la
  * del cache: quien llama decide si repinta o si avisa, porque en una pantalla de
  * edición pisar el formulario mientras alguien escribe es peor que quedarse con
  * un dato viejo un rato.
  *
+ * `estricto`: si no se pudo leer de ningún lado, tira el error en vez de
+ * devolver `vacio` (así getCached no guarda la falla como si fuera el dato).
+ *
  * @param {import('firebase/firestore').DocumentReference} ref
  * @param {{cacheKey?: string, vacio?: *, etiqueta?: string,
- *          alRevalidar?: (datos: *) => void}} opciones
+ *          alRevalidar?: (datos: *) => void, estricto?: boolean}} opciones
  */
 export async function leerDocRapido(ref, {
-  cacheKey = null, vacio = null, etiqueta = null, alRevalidar = null,
+  cacheKey = null, vacio = null, etiqueta = null, alRevalidar = null, estricto = false,
 } = {}) {
   const nombre = etiqueta || ref?.path || 'doc';
   const _t0 = performance.now();
+  const ms = () => (performance.now() - _t0).toFixed(0);
+
+  // 1. Cache local del SDK, si tiene el doc. Revalida en segundo plano.
+  let enCache = null;
+  try { enCache = await getDocFromCache(ref); } catch (_) { enCache = null; }
+  if (enCache && enCache.exists()) {
+    console.log(`[config] ✓ ${nombre} (cache) en ${ms()}ms`);
+    leerDocFresco(ref)
+      .then(fresh => {
+        if (!fresh.existe) return;
+        if (cacheKey) setCacheValue(cacheKey, fresh.datos);
+        alRevalidar?.(fresh.datos);
+      })
+      .catch(() => {});
+    return enCache.data();
+  }
+
+  // 2. REST: no hace cola detrás de los listeners.
+  const rest = await leerDocDelServidor(ref);
+  if (rest) {
+    console.log(`[config] ✓ ${nombre} (rest) en ${ms()}ms${rest.existe ? '' : ' — no existe'}`);
+    return rest.existe ? rest.datos : vacio;
+  }
+
+  // 3. El SDK contra el server, como antes.
   try {
-    let snap;
-    try {
-      snap = await getDocFromCache(ref);
-      console.log(`[config] ✓ ${nombre} (cache) en ${(performance.now() - _t0).toFixed(0)}ms`);
-      // Revalidación en segundo plano: no bloquea el pintado.
-      getDoc(ref)
-        .then(fresh => {
-          if (!fresh.exists()) return;
-          if (cacheKey) setCacheValue(cacheKey, fresh.data());
-          alRevalidar?.(fresh.data());
-        })
-        .catch(() => {});
-    } catch (_) {
-      // No estaba en el cache local (primer uso / cache limpio) → server.
-      snap = await getDoc(ref);
-      console.log(`[config] ✓ ${nombre} (server) en ${(performance.now() - _t0).toFixed(0)}ms`);
-    }
-    if (snap.exists()) return snap.data();
+    const snap = await getDoc(ref);
+    console.log(`[config] ✓ ${nombre} (server) en ${ms()}ms`);
+    return snap.exists() ? snap.data() : vacio;
   } catch (err) {
     console.error(`[config] ✗ error cargando ${nombre}:`, err);
+    if (estricto) throw err;
+    return vacio;
   }
-  return vacio;
 }
 
 // ── Balance Mensual (control_config/balance) ──────────────────────────────────
