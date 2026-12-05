@@ -84,6 +84,76 @@ function copia(obj) {
   return { efectivo: num(obj?.efectivo), mp: num(obj?.mp), lapos: num(obj?.lapos) };
 }
 
+// ── Recuento de caja ──────────────────────────────────────────────────────────
+// Cuando el dueño cuenta la plata de verdad y la carga en "Caja por cuenta",
+// el día guarda un `recuento`:
+//   { ts, medios: {efectivo, mp, lapos}, mp: {'MP JOSE': n, ...},
+//     calculado: {...}, netoAlContar: {efectivo, mp, lapos, sin, porCuenta: {clave: n}},
+//     diferencias: [...] }
+// Desde ese día lo contado manda: el saldo al cierre del día es lo contado más
+// lo que se cargó en el día DESPUÉS de contar (neto de hoy − neto al contar).
+// Corregir un día anterior ya no mueve la caja de después: la plata contada es
+// la verdad; solo achica la diferencia que se ve en el recuento.
+
+/** El recuento de un día, o null si no tiene. */
+export function recuentoDe(dia) {
+  const r = dia && dia.recuento;
+  return r && hayMontos(r.medios) ? r : null;
+}
+
+/** Saldo por medio al cierre de un día, partiendo del saldo de la víspera. */
+export function saldoFinDia(prev, dia) {
+  const p = { efectivo: num(prev?.efectivo), mp: num(prev?.mp), lapos: num(prev?.lapos), sin: num(prev?.sin) };
+  const n = netoDia(dia);
+  const rc = recuentoDe(dia);
+  if (!rc) {
+    return { efectivo: r2(p.efectivo + n.efectivo), mp: r2(p.mp + n.mp), lapos: r2(p.lapos + n.lapos), sin: r2(p.sin + n.sin) };
+  }
+  const al = rc.netoAlContar || {};
+  const o = {};
+  MEDIOS.forEach(k => {
+    const contado = rc.medios[k];
+    o[k] = contado != null && contado !== ''
+      ? r2(num(contado) + n[k] - num(al[k]))
+      : r2(p[k] + n[k]);
+  });
+  // Al contar, la plata "sin medio" se reparte en las cuentas: queda en cero.
+  o.sin = r2(n.sin - num(al.sin));
+  return o;
+}
+
+/** Saldo acumulado por medio desde la apertura hasta `ddHasta` (inclusive), con los recuentos. */
+export function acumuladoHasta(dias, apertura, ddHasta = '99') {
+  let o = { efectivo: num(apertura?.efectivo), mp: num(apertura?.mp), lapos: num(apertura?.lapos), sin: 0 };
+  Object.keys(dias || {}).sort().forEach(dd => {
+    if (dd > ddHasta) return;
+    o = saldoFinDia(o, dias[dd]);
+  });
+  return { efectivo: r2(o.efectivo), mp: r2(o.mp), lapos: r2(o.lapos), sin: r2(o.sin) };
+}
+
+/** 'YYYY-MM-DD' del día siguiente. */
+export function diaSiguiente(iso) {
+  const [y, m, d] = String(iso).split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d + 1));
+  return t.toISOString().slice(0, 10);
+}
+
+/** El último recuento hasta `hasta` (inclusive): { iso, ym, dd, dia, recuento } o null. */
+export function ultimoRecuento(docs, hasta = '9999-99-99', antesDe = null) {
+  let out = null;
+  Object.keys(docs || {}).sort().forEach(ym => {
+    const dias = (docs[ym] && docs[ym].dias) || {};
+    Object.keys(dias).sort().forEach(dd => {
+      const iso = `${ym}-${dd}`;
+      if (iso > hasta || (antesDe && iso >= antesDe)) return;
+      const rc = recuentoDe(dias[dd]);
+      if (rc) out = { iso, ym, dd, dia: dias[dd], recuento: rc };
+    });
+  });
+  return out;
+}
+
 /** Suma los netos de los días de un mes hasta `ddHasta` (inclusive; sin tope = todos). */
 export function netoMes(dias, ddHasta = '99') {
   const o = { efectivo: 0, mp: 0, lapos: 0, sin: 0 };
@@ -126,7 +196,11 @@ export function cadenaMeses({ meses, tipeados = {}, docs = {}, hoy }) {
   [...meses].sort().forEach(ym => {
     const doc = docs[ym] || null;
     const dias = (doc && doc.dias) || {};
-    const { neto, cargados, ultDd } = netoMes(dias);
+    const { neto, cargados, ultDd: ultCargado } = netoMes(dias);
+    const ddRecuentos = Object.keys(dias).filter(dd => recuentoDe(dias[dd])).sort();
+    const recuentos = ddRecuentos.length;
+    const ultRecuento = ddRecuentos[recuentos - 1] || null;
+    const ultDd = [ultCargado, ultRecuento].filter(Boolean).sort().pop() || null;
     const tip = tipeados[ym];
 
     let apertura, aperturaOrigen;
@@ -136,15 +210,11 @@ export function cadenaMeses({ meses, tipeados = {}, docs = {}, hoy }) {
 
     let cierre, cierreOrigen;
     const pasado = ym < ymHoy;
-    if (hayMontos(tip) && (pasado || !cargados)) {
+    if (hayMontos(tip) && (pasado || (!cargados && !recuentos))) {
       cierre = copia(tip); cierre.sin = 0; cierreOrigen = 'tipeado';
-    } else if (apertura) {
-      cierre = {
-        efectivo: r2(apertura.efectivo + neto.efectivo),
-        mp:       r2(apertura.mp + neto.mp),
-        lapos:    r2(apertura.lapos + neto.lapos),
-        sin:      r2(neto.sin),
-      };
+    } else if (apertura || recuentos) {
+      // Día por día: lo cargado suma y un recuento pisa con lo contado.
+      cierre = acumuladoHasta(dias, apertura);
       cierreOrigen = 'calculado';
     } else if (hayMontos(tip)) {
       cierre = copia(tip); cierre.sin = 0; cierreOrigen = 'tipeado';
@@ -152,7 +222,7 @@ export function cadenaMeses({ meses, tipeados = {}, docs = {}, hoy }) {
       cierre = null; cierreOrigen = 'ninguno';
     }
 
-    out[ym] = { ym, apertura, aperturaOrigen, cierre, cierreOrigen, cargados, ultDd, neto };
+    out[ym] = { ym, apertura, aperturaOrigen, cierre, cierreOrigen, cargados, recuentos, ultDd, neto };
     cierrePrev = cierre;
   });
   return out;
@@ -171,7 +241,7 @@ export function cajaAlDia(cadena, hoy) {
   for (let i = yms.length - 1; i >= 0; i--) {
     const m = cadena[yms[i]];
     if (!m.cierre) continue;
-    if (i > 0 && !m.cargados && m.cierreOrigen === 'calculado' && m.aperturaOrigen === 'cierre_anterior') continue;
+    if (i > 0 && !m.cargados && !m.recuentos && m.cierreOrigen === 'calculado' && m.aperturaOrigen === 'cierre_anterior') continue;
     const enCurso = m.ym === ymHoy && m.cierreOrigen === 'calculado';
     const total = r2(m.cierre.efectivo + m.cierre.mp + m.cierre.lapos + num(m.cierre.sin));
     return {
@@ -183,7 +253,7 @@ export function cajaAlDia(cadena, hoy) {
       aperturaOrigen: m.aperturaOrigen,
       // Sin días cargados pero con apertura contada a mano: la caja es esa
       // apertura, no un "cierre" (cambia cómo se etiqueta).
-      esApertura: m.cierreOrigen === 'calculado' && !m.cargados && m.aperturaOrigen === 'tipeada',
+      esApertura: m.cierreOrigen === 'calculado' && !m.cargados && !m.recuentos && m.aperturaOrigen === 'tipeada',
     };
   }
   return null;
@@ -367,12 +437,37 @@ export function mesSiguiente(ym) {
  * saldos son solo el neto del período (sirven de reparto, no de plata total).
  */
 export function mpPorCuentaAlDia({ baseYm, baseMp = {}, docs, hoy }) {
-  const desde = baseYm ? `${mesSiguiente(baseYm)}-01` : '0000-01-01';
-  const r = cuentasDelPeriodo({ docs, desde, hasta: hoy });
+  let desde = baseYm ? `${mesSiguiente(baseYm)}-01` : '0000-01-01';
   const filas = new Map();
-  Object.entries(baseMp || {}).forEach(([nombre, v]) => {
-    if (normCuenta(nombre)) filas.set('mp:' + normCuenta(nombre), { base: num(v), ingresos: 0, egresos: 0, cambios: 0 });
-  });
+  // Un recuento con Mercado Pago abierto por cuenta, posterior al cierre base,
+  // es un punto de partida más nuevo: cada cuenta arranca de lo contado (más
+  // lo cargado ese día después de contar) y se suma desde el día siguiente.
+  const rc = ultimoRecuento(docs, hoy);
+  const usarRecuento = rc && rc.iso >= desde && rc.recuento.mp && Object.keys(rc.recuento.mp).length;
+  if (usarRecuento) {
+    const delDia = cuentasDelPeriodo({ docs: { [rc.ym]: { dias: { [rc.dd]: rc.dia } } }, desde: rc.iso, hasta: rc.iso });
+    const alContar = (rc.recuento.netoAlContar && rc.recuento.netoAlContar.porCuenta) || {};
+    const delta = new Map();
+    delDia.cuentas.filter(c => c.medio === 'mp').forEach(c => delta.set(c.clave, c.neto));
+    Object.keys(alContar).filter(k => k.startsWith('mp:')).forEach(k => { if (!delta.has(k)) delta.set(k, 0); });
+    Object.entries(rc.recuento.mp).forEach(([nombre, v]) => {
+      const clave = 'mp:' + normCuenta(nombre);
+      if (normCuenta(nombre)) filas.set(clave, { base: num(v), ingresos: 0, egresos: 0, cambios: 0 });
+    });
+    delta.forEach((neto, clave) => {
+      const d = r2(neto - num(alContar[clave]));
+      if (!d) return;
+      const f = filas.get(clave) || { base: 0, ingresos: 0, egresos: 0, cambios: 0 };
+      f.base = r2(f.base + d);
+      filas.set(clave, f);
+    });
+    desde = diaSiguiente(rc.iso);
+  } else {
+    Object.entries(baseMp || {}).forEach(([nombre, v]) => {
+      if (normCuenta(nombre)) filas.set('mp:' + normCuenta(nombre), { base: num(v), ingresos: 0, egresos: 0, cambios: 0 });
+    });
+  }
+  const r = cuentasDelPeriodo({ docs, desde, hasta: hoy });
   r.cuentas.filter(c => c.medio === 'mp').forEach(c => {
     const f = filas.get(c.clave) || { base: 0, ingresos: 0, egresos: 0, cambios: 0 };
     f.ingresos = c.ingresos; f.egresos = c.egresos; f.cambios = c.cambios;
@@ -388,5 +483,9 @@ export function mpPorCuentaAlDia({ baseYm, baseMp = {}, docs, hoy }) {
     saldo: r2(f.base + f.ingresos - f.egresos + f.cambios),
   })).sort((a, b) => b.saldo - a.saldo);
   const total = r2(cuentas.reduce((s, c) => s + c.saldo, 0));
-  return { cuentas, total, desde: baseYm ? desde : null };
+  return {
+    cuentas, total,
+    desde: (usarRecuento || baseYm) ? desde : null,
+    recuentoIso: usarRecuento ? rc.iso : null,
+  };
 }
