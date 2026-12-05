@@ -11,12 +11,13 @@
 
 import { loadBalanceConfig, saveBalanceConfig, invalidateBalanceConfig, loadDiasMes, saveDiasMes, invalidateDiasMes, parseArDate, isVentaVarios2, saveControlConfig } from '../config.js';
 import { BALANCE_SEED } from './balance_seed.js';
-import { getCached } from '../cache.js';
-import { collection, getDocs, getDoc, query, orderBy, limit, doc, setDoc, updateDoc, deleteField, serverTimestamp } from 'firebase/firestore';
+import { getCached, setCacheValue } from '../cache.js';
+import { collection, getDocs, getDoc, getDocFromServer, query, orderBy, limit, doc, setDoc, updateDoc, deleteField, serverTimestamp } from 'firebase/firestore';
 import { cssVar } from '../theme.js';
 import { confirmDialog, alertDialog, promptDialog } from '../components/dialogs.js';
 import { refreshVencimientos, setPagosMesFromDias } from './calendario_core.js';
-import { cadenaMeses, cajaAlDia, aperturaDe, hayMontos, rangoMeses, cuentasDelPeriodo, cuentasMpDe, normCuenta, mpPorCuentaAlDia, mesSiguiente, diaPorMedio, netoDia, cuentaDeCambio, etiquetaCuenta } from '../balance_cadena.js';
+import { cadenaMeses, cajaAlDia, aperturaDe, hayMontos, rangoMeses, cuentasDelPeriodo, cuentasMpDe, normCuenta, mpPorCuentaAlDia, mesSiguiente, diaPorMedio, netoDia, cuentaDeCambio, etiquetaCuenta, acumuladoHasta, ultimoRecuento, diaSiguiente } from '../balance_cadena.js';
+import { netoAlContar, diasSinCargar, explicarDiferencias } from '../balance_recuento.js';
 // Cuánto de cada venta entró en mano y cuánto por transferencia. Gemelo de
 // `pos_system/utils/medios_de_pago.py`; existe por el Pago Mixto.
 import { partesDeVenta } from '../medios_de_pago.js';
@@ -262,61 +263,396 @@ async function docsDiasDesde(ymDesde) {
   await Promise.all(meses.map(async ym => { docs[ym] = await loadDiasMes(db, ym); }));
   return docs;
 }
-// Al tocar la banda: cuánto hay en cada cuenta hoy — Efectivo, cada Mercado
-// Pago por nombre (MP JOSE, MP AGUSTIN...) y Lapos — siguiendo lo que se carga
-// en el Día por día desde el último cierre con desglose.
-async function openCajaDetalle() {
-  const caja = cajaActual();
-  if (!caja) return;
-  const s = caja.saldos;
-  const base = baseCierreMp(hoyAR().slice(0, 7));
-  const docs = await docsDiasDesde(base ? mesSiguiente(base.ym) : null);
-  const det = mpPorCuentaAlDia({ baseYm: base ? base.ym : null, baseMp: base ? base.mp : {}, docs, hoy: hoyAR() });
+// ── Caja por cuenta: ver y corregir ───────────────────────────────────────────
+// Al tocar la banda: cuánto hay en cada cuenta hoy (Efectivo, cada Mercado Pago
+// por nombre y Lapos). Con "Corregir montos" se carga la plata contada de
+// verdad: se guarda como recuento en el día de hoy y desde ahí sigue todo
+// (banda, Día por día, Cuentas, cierres). Al guardar se muestra cuánto se
+// había corrido cada cuenta y la pista de por qué, si se puede saber.
 
-  const fila = (label, saldo, extra = '', cls = '') => `
-    <tr class="${cls}">
-      <td>${label}</td>
-      <td class="bal-cta-det-mov">${extra}</td>
-      <td class="bal-cta-det-monto${saldo == null ? '' : negCls(saldo)}">${saldo == null ? '—' : money(saldo)}</td>
-    </tr>`;
-  // Lo que se movió desde el cierre: entró, salió y lo que pasó de/a otra cuenta.
-  const camTxt = v => v ? ` <span class="cam" title="Cambios con otras cuentas">⇄ ${v > 0 ? '+' : '−'}${fmt(Math.abs(v))}</span>` : '';
-  const movTxt = c => (c.ingresos || c.egresos || c.cambios)
-    ? `<span class="mas">+${fmt(c.ingresos)}</span> <span class="menos">−${fmt(c.egresos)}</span>${camTxt(c.cambios)}`
-    : '';
-  // Sin un cierre con desglose no hay saldo por cuenta que mostrar: solo el
-  // movimiento (un saldo inventado contradiría el total de arriba).
-  const mpFilas = det.cuentas.map(c => fila(esc(c.nombre), base ? c.saldo : null, movTxt(c), 'is-mp')).join('');
-  const mpSuma = det.cuentas.reduce((t, c) => t + c.saldo, 0);
-  const mpTotal = Number(s.mp) || 0;
-  const descuadre = Math.round((mpTotal - mpSuma) * 100) / 100;
-
-  const desdeTxt = base
-    ? `Mercado Pago arranca del cierre fijado de <b>${esc(mesLabel(base.ym))}</b> y suma lo cargado desde el ${det.desde.slice(8, 10)}/${det.desde.slice(5, 7)} (ingresos por nombre, compras por la cuenta elegida).`
-    : `Todavía no hay un cierre con el desglose de Mercado Pago por cuenta: por eso cada MP muestra solo lo que se movió, sin saldo. Fijá un cierre con el desglose y de ahí en más se sigue solo.`;
-  const avisoDescuadre = (base && Math.abs(descuadre) >= 0.01)
-    ? `<div class="bal-cta-det-warn"><span class="material-icons">error_outline</span>
-         El desglose difiere del total de Mercado Pago por ${money(descuadre)}: hay movimientos MP sin cuenta asignada o un saldo tipeado distinto en el Resumen.</div>`
-    : '';
-
-  await alertDialog({
-    title: 'Caja por cuenta',
-    confirmText: 'Cerrar',
-    message: `
-      <div class="bal-cta-det-cuando">${cuandoCaja(caja)}</div>
-      <table class="bal-cta-det">
-        <tbody>
-          ${fila('Efectivo', Number(s.efectivo) || 0)}
-          ${mpFilas}
-          ${fila('Mercado Pago · total', base && mpFilas ? mpSuma : mpTotal, '', 'is-sub')}
-          ${fila('Lapos', Number(s.lapos) || 0)}
-          ${Number(s.sin) ? fila('Sin medio', Number(s.sin) || 0) : ''}
-          ${fila('Total', caja.total, '', 'is-total')}
-        </tbody>
-      </table>
-      ${avisoDescuadre}
-      <div class="bal-cta-det-nota">${desdeTxt}</div>`,
+// Todos los docs de días de la cadena (cacheados por loadDiasMes).
+async function docsDeLaCadena() {
+  const docs = {};
+  await Promise.all(mesesDeLaCadena().map(async ym => { docs[ym] = await loadDiasMes(db, ym); }));
+  return docs;
+}
+// Lo que está en el server ahora, sin copias locales. El recuento se compara
+// contra esto: una pestaña abierta hace días puede tener meses viejos en
+// memoria (el 05-12 una mostraba $ 4,68 M con el server en $ 10,4 M) y la
+// diferencia saldría inventada. Deja los caches al día de paso.
+async function docsDelServer() {
+  const bal = await getDocFromServer(doc(db, 'control_config', 'balance'));
+  if (bal.exists()) {
+    cfg = bal.data();
+    setCacheValue('control_config:balance', cfg);
+  }
+  const meses = mesesDeLaCadena();
+  const snaps = await Promise.all(meses.map(ym => getDocFromServer(doc(db, 'control_config', `dias_${ym}`))));
+  const docs = {};
+  meses.forEach((ym, i) => {
+    docs[ym] = snaps[i].exists() ? snaps[i].data() : null;
+    setCacheValue(`control_config:dias_${ym}`, docs[ym]);
   });
+  return docs;
+}
+// Lo que dice el sistema con estos docs: caja por medio y Mercado Pago por cuenta.
+function cajaYCuentas(docs) {
+  const hoy = hoyAR();
+  const cad = cadenaMeses({ meses: Object.keys(docs).sort(), tipeados: saldosTipeados(), docs, hoy });
+  const caja = cajaAlDia(cad, hoy) || cajaActual();
+  const base = baseCierreMp(hoy.slice(0, 7));
+  const det = mpPorCuentaAlDia({ baseYm: base ? base.ym : null, baseMp: base ? base.mp : {}, docs, hoy });
+  return { caja, base, det };
+}
+// Copia de los docs sin el recuento de un día: lo que decía el sistema antes de contar.
+function docsSinRecuento(docs, ym, dd) {
+  const rc = docs[ym]?.dias?.[dd]?.recuento;
+  if (!rc) return docs;
+  const dia = { ...docs[ym].dias[dd] };
+  delete dia.recuento;
+  return { ...docs, [ym]: { ...docs[ym], dias: { ...docs[ym].dias, [dd]: dia } } };
+}
+function horaDeTs(ts) {
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+async function openCajaDetalle() {
+  if (!cajaActual()) return;
+  let docs = await docsDeLaCadena();
+  let estado = cajaYCuentas(docs);
+  let editando = false;
+  let guardando = false;
+
+  document.querySelector('.app-dialog-overlay')?.remove();
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay app-dialog-overlay';
+  overlay.innerHTML = `
+    <div class="modal bal-cxc" role="dialog" aria-modal="true" aria-labelledby="bal-cxc-title">
+      <div class="bal-cxc-head">
+        <span class="material-icons">account_balance_wallet</span>
+        <h3 id="bal-cxc-title">Caja por cuenta</h3>
+        <small class="bal-cxc-cuando"></small>
+      </div>
+      <div class="bal-cxc-body"></div>
+      <div class="bal-cxc-foot"></div>
+    </div>`;
+  document.body.appendChild(overlay);
+  const $ = sel => overlay.querySelector(sel);
+
+  const cerrar = () => { document.removeEventListener('keydown', onKey); overlay.remove(); };
+  function onKey(e) {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    if (editando && !guardando) { editando = false; pintar(); } else if (!guardando) cerrar();
+  }
+  document.addEventListener('keydown', onKey);
+  overlay.addEventListener('mousedown', e => { overlay._bajoPropio = e.target === overlay; });
+  overlay.addEventListener('click', e => { if (e.target === overlay && overlay._bajoPropio && !editando && !guardando) cerrar(); });
+
+  // Filas editables: Efectivo, cada MP con nombre y Lapos. "MP sin asignar" no
+  // es una cuenta real: al contar queda en cero (su plata está en las otras).
+  function cuentasEditables() {
+    const { caja, base, det } = estado;
+    const s = caja.saldos;
+    const mps = det.cuentas.filter(c => c.clave !== 'mp:');
+    const out = [{ clave: 'efectivo', label: 'Efectivo', valor: Number(s.efectivo) || 0 }];
+    // Sin un punto de partida por cuenta (cierre con desglose o recuento) no
+    // hay saldo de cada MP que mostrar: se ve el movimiento y el monto se carga.
+    const conDesglose = !!(base || det.recuentoIso);
+    if (mps.length) mps.forEach(c => out.push({ clave: c.clave, label: c.nombre, valor: conDesglose ? c.saldo : null, mp: true, mov: c }));
+    else out.push({ clave: 'mp', label: 'Mercado Pago', valor: Number(s.mp) || 0, mp: true });
+    out.push({ clave: 'lapos', label: 'Lapos', valor: Number(s.lapos) || 0 });
+    return out;
+  }
+
+  const camTxt = v => v ? ` <span class="cam" title="Cambios con otras cuentas">⇄ ${v > 0 ? '+' : '−'}${fmt(Math.abs(v))}</span>` : '';
+  const movTxt = c => (c && (c.ingresos || c.egresos || c.cambios))
+    ? `<div class="bal-cxc-mov"><span class="mas">+${fmt(c.ingresos)}</span> <span class="menos">−${fmt(c.egresos)}</span>${camTxt(c.cambios)}</div>`
+    : '';
+
+  function pintar() {
+    const { caja, base, det } = estado;
+    const s = caja.saldos;
+    $('.bal-cxc-cuando').textContent = cuandoCaja(caja).replace(/<[^>]+>/g, '');
+    const conDesglose = !!(base || det.recuentoIso);
+    const sinAsignar = det.cuentas.find(c => c.clave === 'mp:');
+    const mpSuma = det.cuentas.reduce((t, c) => t + c.saldo, 0);
+    const mpTotal = Number(s.mp) || 0;
+    const descuadre = Math.round((mpTotal - mpSuma) * 100) / 100;
+
+    const monto = (v, cls = '') => `<td class="bal-cta-det-monto${v == null ? '' : negCls(v)}${cls}">${v == null ? '—' : money(v)}</td>`;
+    const input = c => `<td class="bal-cta-det-monto"><input class="bal-cxc-in" inputmode="decimal" data-cta="${esc(c.clave)}" value="${c.valor == null ? '' : esc(fmt(c.valor))}" aria-label="Plata en ${esc(c.label)}"></td>`;
+    const filaCta = c => `
+      <tr class="${c.mp && c.clave !== 'mp' ? 'is-mp' : ''}">
+        <td><div class="bal-cxc-nombre">${esc(c.label)}</div>${editando ? '' : movTxt(c.mov)}</td>
+        ${editando ? input(c) : monto(c.valor)}
+      </tr>`;
+    const ctas = cuentasEditables();
+    const filasMp = ctas.filter(c => c.mp);
+    let html = `<table class="bal-cta-det"><tbody>`;
+    html += filaCta(ctas[0]);
+    html += filasMp.map(filaCta).join('');
+    if (sinAsignar && conDesglose) {
+      html += `<tr class="is-mp is-sinasig">
+        <td><div class="bal-cxc-nombre">Mercado Pago (sin asignar)</div>${editando ? '<div class="bal-cxc-mov">al contar queda en cero: esa plata está en las otras cuentas</div>' : movTxt(sinAsignar)}</td>
+        ${editando ? '<td class="bal-cta-det-monto">$ 0,00</td>' : monto(sinAsignar.saldo)}
+      </tr>`;
+    }
+    if (filasMp.length > 1 || sinAsignar) {
+      html += `<tr class="is-sub"><td>Mercado Pago · total</td>${editando ? '<td class="bal-cta-det-monto" data-sub="mp"></td>' : monto(conDesglose ? mpSuma : mpTotal)}</tr>`;
+    }
+    html += filaCta(ctas[ctas.length - 1]);
+    if (Number(s.sin) && !editando) html += `<tr><td>Sin medio</td>${monto(Number(s.sin))}</tr>`;
+    html += `<tr class="is-total"><td>Total</td>${editando ? '<td class="bal-cta-det-monto" data-sub="total"></td>' : monto(caja.total)}</tr>`;
+    html += `</tbody></table>`;
+
+    if (editando) {
+      html += `<div class="bal-cxc-ayuda">Cargá la plata que hay ahora en cada cuenta. Desde hoy la caja sigue de estos montos; lo que cargues después en el Día por día se suma encima.</div>
+        <div class="bal-cxc-err" hidden></div>`;
+    } else {
+      if (conDesglose && Math.abs(descuadre) >= 0.01) {
+        html += `<div class="bal-cta-det-warn"><span class="material-icons">error_outline</span>
+          El desglose difiere del total de Mercado Pago por ${money(descuadre)}: hay movimientos MP sin cuenta asignada o un saldo tipeado distinto en el Resumen.</div>`;
+      }
+      html += ultimoRecuentoHtml();
+      const desde = det.desde ? `${det.desde.slice(8, 10)}/${det.desde.slice(5, 7)}` : '';
+      html += `<div class="bal-cta-det-nota">${det.recuentoIso
+        ? `Mercado Pago arranca de la plata contada el <b>${det.recuentoIso.slice(8, 10)}/${det.recuentoIso.slice(5, 7)}</b>${desde ? ` y suma lo cargado desde el ${desde}` : ''}.`
+        : base
+          ? `Mercado Pago arranca del cierre fijado de <b>${esc(mesLabel(base.ym))}</b> y suma lo cargado desde el ${desde} (ingresos por nombre, compras por la cuenta elegida).`
+          : 'Todavía no hay un cierre con el desglose de Mercado Pago por cuenta: por eso cada MP muestra solo lo que se movió. Corregí los montos con la plata contada y de ahí en más se sigue solo.'}</div>`;
+    }
+    $('.bal-cxc-body').innerHTML = html;
+
+    $('.bal-cxc-foot').innerHTML = editando
+      ? `<button type="button" class="bal-btn bal-btn-ghost" data-act="cancelar">Cancelar</button>
+         <button type="button" class="bal-btn" data-act="guardar"><span class="material-icons">save</span> Guardar lo contado</button>`
+      : `<button type="button" class="bal-btn bal-btn-ghost" data-act="corregir"><span class="material-icons">edit</span> Corregir montos</button>
+         <button type="button" class="bal-btn" data-act="cerrar">Cerrar</button>`;
+    $('[data-act="cerrar"]')?.addEventListener('click', cerrar);
+    $('[data-act="corregir"]')?.addEventListener('click', async e => {
+      // Los montos de partida salen del server, no de lo que la pestaña tenga en memoria.
+      const b = e.currentTarget;
+      b.disabled = true;
+      b.innerHTML = '<span class="material-icons">sync</span> Actualizando...';
+      try {
+        docs = await docsDelServer();
+        estado = cajaYCuentas(docs);
+        recalcularCadena().then(refreshCajaBand).catch(() => {});
+      } catch (err) {
+        console.error('[balance] releer del server para corregir', err);
+        b.disabled = false;
+        b.innerHTML = '<span class="material-icons">edit</span> Corregir montos';
+        alertDialog({ title: 'Sin conexión', message: 'No se pudo traer la caja actualizada del servidor. Revisá la conexión e intentá de nuevo.', type: 'error' });
+        return;
+      }
+      editando = true;
+      pintar();
+    });
+    $('[data-act="cancelar"]')?.addEventListener('click', () => { editando = false; pintar(); });
+    $('[data-act="guardar"]')?.addEventListener('click', guardar);
+
+    if (editando) {
+      const ins = [...overlay.querySelectorAll('.bal-cxc-in')];
+      const subtotales = () => {
+        let mp = 0, total = 0;
+        ins.forEach(i => {
+          const v = parseNum(i.value) || 0;
+          total += v;
+          if (i.dataset.cta === 'mp' || i.dataset.cta.startsWith('mp:')) mp += v;
+        });
+        const sub = $('[data-sub="mp"]'); if (sub) sub.textContent = money(mp);
+        const tot = $('[data-sub="total"]'); if (tot) tot.textContent = money(total);
+      };
+      ins.forEach((i, k) => {
+        i.addEventListener('focus', () => i.select());
+        i.addEventListener('input', subtotales);
+        i.addEventListener('keydown', e => {
+          if (e.key !== 'Enter') return;
+          e.preventDefault();
+          if (ins[k + 1]) ins[k + 1].focus(); else guardar();
+        });
+      });
+      subtotales();
+      setTimeout(() => ins[0]?.focus(), 30);
+    } else {
+      setTimeout(() => $('[data-act="cerrar"]')?.focus(), 30);
+    }
+  }
+
+  // El último recuento guardado: qué diferencia había y la pista de por qué.
+  function ultimoRecuentoHtml() {
+    const rc = ultimoRecuento(docs, hoyAR());
+    if (!rc) return '';
+    return diferenciasHtml(rc.recuento, `Último recuento: ${rc.iso.slice(8, 10)}/${rc.iso.slice(5, 7)}${horaDeTs(rc.recuento.ts) ? ` a las ${horaDeTs(rc.recuento.ts)}` : ''}`);
+  }
+
+  async function guardar() {
+    if (guardando) return;
+    const err = $('.bal-cxc-err');
+    const contado = {};
+    for (const i of overlay.querySelectorAll('.bal-cxc-in')) {
+      const v = parseNum(i.value);
+      if (v == null) {
+        err.hidden = false;
+        err.textContent = 'Falta un monto: si una cuenta está vacía, poné 0.';
+        i.focus();
+        return;
+      }
+      contado[i.dataset.cta] = Math.round(v * 100) / 100;
+    }
+    guardando = true;
+    const btn = $('[data-act="guardar"]');
+    if (btn) { btn.disabled = true; btn.innerHTML = '<span class="material-icons">hourglass_top</span> Guardando...'; }
+    try {
+      const resultado = await guardarRecuento(contado);
+      docs = resultado.docs;
+      estado = cajaYCuentas(docs);
+      editando = false;
+      guardando = false;
+      pintarResultado(resultado.recuento);
+    } catch (e) {
+      console.error('[balance] recuento de caja', e);
+      guardando = false;
+      if (btn) { btn.disabled = false; btn.innerHTML = '<span class="material-icons">save</span> Guardar lo contado'; }
+      err.hidden = false;
+      err.textContent = 'No se pudo guardar. Revisá la conexión e intentá de nuevo.';
+    }
+  }
+
+  function pintarResultado(rc) {
+    $('.bal-cxc-cuando').textContent = cuandoCaja(estado.caja).replace(/<[^>]+>/g, '');
+    const hay = (rc.diferencias || []).some(f => Math.abs(f.diferencia) > 1);
+    $('.bal-cxc-body').innerHTML = `
+      <div class="bal-cxc-ok"><span class="material-icons">check_circle</span>
+        ${hay ? 'Guardado. Desde ahora la caja sigue de lo que contaste.' : 'Guardado. Lo contado coincide con lo que decía el sistema.'}</div>
+      ${diferenciasHtml(rc, 'Lo que decía el sistema y lo que contaste')}`;
+    $('.bal-cxc-foot').innerHTML = `<button type="button" class="bal-btn bal-btn-ghost" data-act="ver">Ver la caja</button>
+      <button type="button" class="bal-btn" data-act="cerrar">Listo</button>`;
+    $('[data-act="cerrar"]').addEventListener('click', cerrar);
+    $('[data-act="ver"]').addEventListener('click', pintar);
+    setTimeout(() => $('[data-act="cerrar"]')?.focus(), 30);
+  }
+
+  pintar();
+}
+
+// Tabla de diferencias de un recuento: sistema, contado, diferencia y pistas.
+function diferenciasHtml(rc, titulo) {
+  const filas = rc.diferencias || [];
+  if (!filas.length) return '';
+  const difs = filas.filter(f => Math.abs(f.diferencia) > 1);
+  const total = filas.reduce((t, f) => t + (Number(f.diferencia) || 0), 0);
+  const signo = v => (v > 0 ? '+' : v < 0 ? '−' : '') + money(Math.abs(v));
+  return `
+    <div class="bal-cxc-rec">
+      <div class="bal-cxc-rec-tit">${esc(titulo)}</div>
+      ${difs.length ? `
+      <table class="bal-cxc-rec-tab">
+        <thead><tr><th></th><th>Sistema</th><th>Contado</th><th>Diferencia</th></tr></thead>
+        <tbody>
+          ${difs.map(f => `
+            <tr>
+              <td>${esc(f.label)}</td>
+              <td>${money(f.calculado)}</td>
+              <td>${money(f.contado)}</td>
+              <td class="${f.diferencia < 0 ? 'bal-neg' : 'is-sobra'}">${signo(f.diferencia)}</td>
+            </tr>
+            ${(f.pistas || []).map(p => `<tr class="is-pista"><td colspan="4">${esc(p)}</td></tr>`).join('')}`).join('')}
+        </tbody>
+        ${difs.length > 1 ? `<tfoot><tr><td>En total</td><td></td><td></td><td class="${total < 0 ? 'bal-neg' : 'is-sobra'}">${signo(Math.round(total * 100) / 100)}</td></tr></tfoot>` : ''}
+      </table>` : '<div class="bal-cxc-rec-ok">Todas las cuentas coincidían.</div>'}
+      ${(rc.generales || []).map(g => `<div class="bal-cxc-rec-gen">${esc(g)}</div>`).join('')}
+    </div>`;
+}
+
+// Guarda lo contado como recuento del día de hoy y devuelve los docs frescos.
+//   contado: { efectivo, lapos, mp } o { efectivo, lapos, 'mp:MP JOSE', ... }
+async function guardarRecuento(contado) {
+  const hoy = hoyAR();
+  const ym = hoy.slice(0, 7), dd = hoy.slice(8, 10);
+  // Lo de otras PCs también cuenta: todo se relee del server.
+  const docs = await docsDelServer();
+  const antes = docsSinRecuento(docs, ym, dd);
+  const { caja, base, det } = cajaYCuentas(antes);
+  const s = caja.saldos;
+  // Sin cierre con desglose ni recuento previo no se sabe cuánto tenía cada
+  // MP: la diferencia se mide sobre el total de Mercado Pago.
+  const porCuentaMp = !!(base || det.recuentoIso);
+
+  const mpNombres = Object.keys(contado).filter(k => k.startsWith('mp:'));
+  const mpContado = mpNombres.length
+    ? mpNombres.reduce((t, k) => t + contado[k], 0)
+    : (Number(contado.mp) || 0);
+  const calcCuenta = Object.fromEntries(det.cuentas.map(c => [c.clave, c.saldo]));
+
+  const filas = [{ clave: 'efectivo', label: 'Efectivo', calculado: Number(s.efectivo) || 0, contado: contado.efectivo }];
+  if (mpNombres.length && porCuentaMp) {
+    mpNombres.forEach(k => filas.push({ clave: k, label: etiquetaCuenta(k), calculado: calcCuenta[k] || 0, contado: contado[k] }));
+    // Lo de MP sin cuenta elegida queda en cero: va en la tabla para que la
+    // suma de las diferencias sea lo que se mueve el total de la caja.
+    if (Math.abs(calcCuenta['mp:'] || 0) >= 0.01) {
+      filas.push({ clave: 'mp:', label: 'Mercado Pago (sin asignar)', calculado: calcCuenta['mp:'], contado: 0 });
+    }
+  } else {
+    filas.push({ clave: 'mp', label: 'Mercado Pago', calculado: Number(s.mp) || 0, contado: mpContado });
+  }
+  filas.push({ clave: 'lapos', label: 'Lapos', calculado: Number(s.lapos) || 0, contado: contado.lapos });
+
+  // Movimientos desde el recuento anterior (o desde el mes pasado si es el primero).
+  const prev = ultimoRecuento(antes, hoy);
+  const [yy, mm] = ym.split('-').map(Number);
+  const mesPasado = `${mm === 1 ? yy - 1 : yy}-${String(mm === 1 ? 12 : mm - 1).padStart(2, '0')}-01`;
+  const desdeMov = prev ? diaSiguiente(prev.iso) : mesPasado;
+  const per = cuentasDelPeriodo({ docs: antes, desde: desdeMov, hasta: hoy });
+  const movimientos = {};
+  per.cuentas.forEach(c => { movimientos[c.clave] = c.movimientos; });
+  // Lo sin asignar se arrastra desde el cierre (o recuento) del que arranca MP.
+  if (det.desde && det.desde < desdeMov) {
+    const sinAsig = cuentasDelPeriodo({ docs: antes, desde: det.desde, hasta: hoy }).cuentas.find(c => c.clave === 'mp:');
+    if (sinAsig) movimientos['mp:'] = sinAsig.movimientos;
+  }
+  if (!(mpNombres.length && porCuentaMp)) movimientos.mp = per.cuentas.filter(c => c.medio === 'mp').flatMap(c => c.movimientos);
+  const ayer = new Date(Date.UTC(yy, mm - 1, Number(dd) - 1)).toISOString().slice(0, 10);
+  const exp = explicarDiferencias({
+    filas,
+    movimientos,
+    diasSinCargar: diasSinCargar(antes, desdeMov, ayer),
+  });
+
+  const diaHoy = docs[ym]?.dias?.[dd];
+  const recuento = {
+    ts: new Date().toISOString(),
+    medios: { efectivo: contado.efectivo, mp: Math.round(mpContado * 100) / 100, lapos: contado.lapos },
+    mp: Object.fromEntries(mpNombres.map(k => [etiquetaCuenta(k), contado[k]])),
+    calculado: {
+      efectivo: Number(s.efectivo) || 0, mp: Number(s.mp) || 0, lapos: Number(s.lapos) || 0, sin: Number(s.sin) || 0,
+      cuentas: calcCuenta,
+    },
+    netoAlContar: netoAlContar(ym, dd, diaHoy),
+    diferencias: exp.filas.map(f => ({ clave: f.clave, label: f.label, calculado: f.calculado, contado: f.contado, diferencia: f.diferencia, pistas: f.pistas })),
+    generales: exp.generales,
+  };
+
+  // Un recuento nuevo reemplaza entero al del mismo día (el merge mezclaría mapas).
+  if (diaHoy && diaHoy.recuento) await saveDiasMes(db, ym, { dias: { [dd]: { recuento: deleteField() } } });
+  const patchDia = diaHoy ? { recuento } : { fecha: hoy, ingresos: [], compras: [], recuento };
+  await saveDiasMes(db, ym, { dias: { [dd]: patchDia } });
+
+  // El deshacer del Día por día escribe el mes entero: sus fotos viejas de este
+  // mes no tienen el recuento y lo borrarían. Se descartan.
+  hUndo = hUndo.filter(h => !(h.scope === 'dias' && h.ym === ym));
+  hRedo = hRedo.filter(h => !(h.scope === 'dias' && h.ym === ym));
+  delete snapDias[ym];
+  updateHistUI();
+
+  const fresh = await docsDeLaCadena();
+  await recalcularCadena();
+  refreshCajaBand();
+  if (view === 'dia' || view === 'cuentas') renderBody();
+  return { docs: fresh, recuento };
 }
 
 // Garantiza la ruta cfg.meses[ym] mutable en memoria.
@@ -2581,25 +2917,13 @@ function diaTotales(dia) {
 // El desglose del día por medio (ingresos, compras y cambios entre cuentas) y
 // el neto vienen de balance_cadena.js: la misma cuenta que mueve la banda
 // "Caja actual", así el acumulado de acá y la caja de arriba no se contradicen.
-// Saldo acumulado por medio desde la apertura del mes hasta ddHasta (inclusive).
-// Es el "SALDO DIARIO ACUMULADO" del Excel: apertura + suma de netos diarios.
-// Redondea a 2 decimales (como cierreMes) para evitar arrastre de coma flotante.
-function acumuladoHasta(dias, apertura, ddHasta) {
-  const o = { efectivo: Number(apertura?.efectivo) || 0, mp: Number(apertura?.mp) || 0, lapos: Number(apertura?.lapos) || 0, sin: 0 };
-  Object.keys(dias || {}).sort().forEach(dd => {
-    if (dd > ddHasta) return;
-    const n = netoDia(dias[dd]);
-    o.efectivo += n.efectivo; o.mp += n.mp; o.lapos += n.lapos; o.sin += n.sin;
-  });
-  const r2 = v => Math.round(v * 100) / 100;
-  return { efectivo: r2(o.efectivo), mp: r2(o.mp), lapos: r2(o.lapos), sin: r2(o.sin) };
-}
-// Cierre del mes completo = apertura + neto de todos los días.
+// El saldo acumulado por medio ("SALDO DIARIO ACUMULADO" del Excel) es
+// `acumuladoHasta` de balance_cadena.js: apertura + netos diarios, y un
+// recuento de caja pisa con lo contado ese día.
+// Cierre del mes completo = apertura + todos los días.
 function cierreMes(mesSeed) {
-  const o = { efectivo: Number(mesSeed.apertura?.efectivo) || 0, mp: Number(mesSeed.apertura?.mp) || 0, lapos: Number(mesSeed.apertura?.lapos) || 0 };
-  Object.values(mesSeed.dias || {}).forEach(d => { const n = netoDia(d); o.efectivo += n.efectivo; o.mp += n.mp; o.lapos += n.lapos; });
-  const r2 = v => Math.round(v * 100) / 100;
-  return { efectivo: r2(o.efectivo), mp: r2(o.mp), lapos: r2(o.lapos) };
+  const c = acumuladoHasta(mesSeed.dias, mesSeed.apertura);
+  return { efectivo: c.efectivo, mp: c.mp, lapos: c.lapos };
 }
 
 // Mapa de rubros del libro diario → lista del RESUMEN (acentos/caso normalizados).

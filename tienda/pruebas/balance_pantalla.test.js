@@ -46,6 +46,11 @@ vi.mock('firebase/firestore', async () => {
       return { exists: () => d != null, data: () => d, id: ref?.id || 'x' };
     },
     getDocFromCache: async () => { throw new Error('sin cache local'); },
+    // "Corregir montos" relee todo del server: la misma copia que getDoc.
+    getDocFromServer: async (ref) => {
+      const d = datos.docs[`${ref?._col}/${ref?.id}`];
+      return { exists: () => d != null, data: () => d, id: ref?.id || 'x' };
+    },
     // El merge de Firestore es recursivo para mapas: guardar el día 03 no
     // pisa los días 01 y 02 del mismo doc. El mock lo replica.
     setDoc: async (ref, valores, opciones) => {
@@ -55,6 +60,7 @@ vi.mock('firebase/firestore', async () => {
       const fusionar = (base, patch) => {
         const out = { ...(base || {}) };
         Object.entries(patch || {}).forEach(([k, v]) => {
+          if (v && v._borrar) { delete out[k]; return; }   // deleteField()
           out[k] = (esMapa(v) && esMapa(out[k])) ? fusionar(out[k], v) : v;
         });
         return out;
@@ -402,6 +408,118 @@ describe('la caja por cuenta (tocar la banda)', () => {
     expect(cierre, 'el cierre igual se fijó').toBeTruthy();
     expect(cierre.datos.meses['2026-08'].saldosMp).toBeUndefined();
   });
+
+  // El dueño cuenta la plata y la carga: desde ahí la caja sigue de lo contado
+  // y se le explica cuánto se había corrido cada cuenta y por qué.
+  describe('corregir con la plata contada', () => {
+    const escribir = (inp, valor) => { inp.value = valor; inp.dispatchEvent(new Event('input')); };
+    const posar = async () => { await asentar(); await vi.advanceTimersByTimeAsync(300); await asentar(); };
+    const contar = async (montos) => {
+      const dlg = await abrirDetalle();
+      dlg.querySelector('[data-act="corregir"]').click();
+      await posar();
+      Object.entries(montos).forEach(([cta, v]) => {
+        const inp = dlg.querySelector(`.bal-cxc-in[data-cta="${cta}"]`);
+        expect(inp, `falta el campo de ${cta}`).toBeTruthy();
+        escribir(inp, v);
+      });
+      dlg.querySelector('[data-act="guardar"]').click();
+      await posar();
+      return dlg;
+    };
+
+    it('guarda lo contado, explica la diferencia y la caja sigue de ahí', async () => {
+      conDesglose();
+      await montar('dia');
+      // Antes: efectivo 690.000 · MP JOSE 3.092.000 · MP AGUSTIN 1.707.364 ·
+      // sin asignar −38.000 · Lapos 94.000.
+      expect(plano(document.querySelector('.bal-caja-band'))).toContain('690000');
+
+      const dlg = await contar({
+        efectivo: '640.000', 'mp:MP JOSE': '3.054.000', 'mp:MP AGUSTIN': '1.707.364', lapos: '94000',
+      });
+      const t = plano(dlg);
+      expect(t).toContain('Guardado');
+      expect(t).toContain('50000');                    // faltaban 50.000 de efectivo
+      expect(t).toContain('Falta plata');
+      expect(t).toContain('salieron de MP JOSE');      // los 38.000 sin cuenta
+      expect(t).toContain('Luz');                      // la compra que era
+      expect(t).not.toContain('MP AGUSTIN');           // coincidía: no se lista
+
+      // Lo guardado en el día de hoy.
+      const rc = datos.docs['control_config/dias_2026-08'].dias['03'].recuento;
+      expect(rc.medios).toEqual({ efectivo: 640000, mp: 4761364, lapos: 94000 });
+      expect(rc.mp).toEqual({ 'MP JOSE': 3054000, 'MP AGUSTIN': 1707364 });
+      expect(rc.calculado).toMatchObject({ efectivo: 690000, mp: 4761364, lapos: 94000 });
+      expect(rc.diferencias.find(f => f.clave === 'efectivo').diferencia).toBe(-50000);
+      // Las diferencias suman lo que se movió el total: 5.545.364 → 5.495.364.
+      expect(rc.diferencias.reduce((t, f) => t + f.diferencia, 0)).toBe(-50000);
+      // El día sigue con sus movimientos.
+      expect(datos.docs['control_config/dias_2026-08'].dias['03'].ingresos).toHaveLength(1);
+
+      // La banda ya sigue de lo contado.
+      const b = plano(document.querySelector('.bal-caja-band'));
+      expect(b).toContain('640000');
+      expect(b).toContain('5495364');
+
+      // Y la caja por cuenta también, sin lo "sin asignar".
+      dlg.querySelector('[data-act="cerrar"]').click();
+      await posar();
+      const dlg2 = await abrirDetalle();
+      const t2 = plano(dlg2);
+      expect(t2).toContain('3054000');
+      // La lista de cuentas ya no lo tiene (el recuento de abajo sí lo explica).
+      expect(plano(dlg2.querySelector('.bal-cta-det')).toLowerCase()).not.toContain('sin asignar');
+      expect(t2).not.toContain('difiere');
+      expect(t2).toContain('Último recuento');
+      document.querySelector('[data-act="cerrar"]').click();
+      await posar();
+
+      // Lo que se carga después de contar se suma encima.
+      document.querySelector('[data-add="ingresos"]').click();
+      const fila = document.querySelector('.bal-mov-row[data-mov="ingresos"][data-i="1"]');
+      const campo = f => fila.querySelector(`[data-f="${f}"]`);
+      campo('motivo').value = 'Seña'; campo('motivo').dispatchEvent(new Event('change'));
+      campo('medio').value = 'efectivo'; campo('medio').dispatchEvent(new Event('change'));
+      campo('monto').value = '10000'; campo('monto').dispatchEvent(new Event('change'));
+      await posar();
+      expect(plano(document.querySelector('.bal-caja-band'))).toContain('650000');
+      expect(datos.docs['control_config/dias_2026-08'].dias['03'].recuento).toBeTruthy();
+    });
+
+    it('contar de nuevo el mismo día reemplaza el recuento', async () => {
+      conDesglose();
+      await montar('dia');
+      let dlg = await contar({ efectivo: '1', 'mp:MP JOSE': '2', 'mp:MP AGUSTIN': '3', lapos: '4' });
+      dlg.querySelector('[data-act="cerrar"]').click();
+      await posar();
+      dlg = await contar({ efectivo: '690000', 'mp:MP JOSE': '3054000', 'mp:MP AGUSTIN': '1707364', lapos: '94000' });
+      const rc = datos.docs['control_config/dias_2026-08'].dias['03'].recuento;
+      expect(rc.mp).toEqual({ 'MP JOSE': 3054000, 'MP AGUSTIN': 1707364 });
+      // La diferencia se mide contra el sistema sin el recuento anterior.
+      expect(rc.calculado.efectivo).toBe(690000);
+      expect(rc.diferencias.find(f => f.clave === 'efectivo').diferencia).toBe(0);
+    });
+
+    it('los montos de partida salen del server, no de la pestaña vieja', async () => {
+      conDesglose();
+      await montar('dia');
+      // Otra PC carga 1.000 en efectivo después de que esta pestaña abrió.
+      datos.docs['control_config/dias_2026-08'].dias['03'].ingresos.push(ing('Seña', 'efectivo', 1000));
+      const dlg = await abrirDetalle();
+      dlg.querySelector('[data-act="corregir"]').click();
+      await asentar(); await vi.advanceTimersByTimeAsync(300); await asentar();
+      expect(dlg.querySelector('.bal-cxc-in[data-cta="efectivo"]').value.replace(/\./g, '')).toBe('691000,00');
+    });
+
+    it('un monto vacío no se guarda', async () => {
+      conDesglose();
+      await montar('dia');
+      const dlg = await contar({ efectivo: '' });
+      expect(dlg.querySelector('.bal-cxc-err').hidden).toBe(false);
+      expect(datos.docs['control_config/dias_2026-08'].dias['03'].recuento).toBeUndefined();
+    });
+  });
 });
 
 describe('cargar plata y gastos como un usuario', () => {
@@ -505,7 +623,7 @@ describe('cargar plata y gastos como un usuario', () => {
     expect(t).toContain('5648364');        // Total = la banda
     expect(t).not.toContain('difiere');    // sin descuadre
     expect(t.toLowerCase()).not.toContain('sin asignar');
-    dlg.querySelector('.ad-ok').click();
+    dlg.querySelector('[data-act="cerrar"]').click();
 
     // ── Lo guardado: el día 03 completo y sin pisar los días 01 y 02 ──
     const doc = datos.docs['control_config/dias_2026-08'];
@@ -568,7 +686,7 @@ describe('cambiar plata de una cuenta a otra', () => {
     await posar();
     const dlg = document.querySelector('.app-dialog-overlay');
     const t = plano(dlg);
-    dlg.querySelector('.ad-ok').click();
+    dlg.querySelector('[data-act="cerrar"]').click();
     await posar();
     return t;
   };
