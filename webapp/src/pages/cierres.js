@@ -1,5 +1,5 @@
 import { collection, getDocs, query, orderBy, where, limit, doc, updateDoc, setDoc, getDoc, runTransaction, Timestamp, writeBatch } from 'firebase/firestore';
-import { getCached, invalidateCache, peekCacheValue } from '../cache.js';
+import { getCached, invalidateCache, peekCacheValue, isHydrated } from '../cache.js';
 import { onStoreChange } from '../store.js';
 import { getFechaInicioDate, getFechaInicio, isVentaVarios2, isItemVarios2, fechaDMYtoYMD, consultarRapido } from '../config.js';
 import { confirmDialog, alertDialog, escHtml } from '../components/dialogs.js';
@@ -20,7 +20,71 @@ import { repartoDeItem } from '../medios_de_pago.js';
 import { buscarPorNombre, costoDelRenglon } from '../nombre_item.js';
 // Lecturas y escrituras por la REST de Firestore: el SDK encola todo detrás de
 // los listeners grandes y el cierre quedaba en "Calculando..." minutos.
-import { consultarRest, escribirLote } from '../tienda_espejo.js';
+import { consultarRest, escribirLote, leerDocRest, esDocumentoYaExistente } from '../tienda_espejo.js';
+
+// Un Timestamp de REST (Date) con la forma del SDK, para el resto de la página.
+function comoTimestamp(v) {
+  if (!(v instanceof Date)) return v;
+  return { toDate: () => new Date(v), seconds: Math.floor(v.getTime() / 1000), nanoseconds: 0 };
+}
+
+/** caja_activa/current y los últimos cierres, por REST. null si no responde. */
+async function cajaDelServidor() {
+  const [activa, filas] = await Promise.all([
+    leerDocRest('caja_activa', 'current', null, { conSesion: true }),
+    consultarRest({
+      coleccion: 'cierres_caja', ordenarPor: 'fecha_apertura', descendente: true, limite: 40, conSesion: true,
+    }),
+  ]);
+  if (!activa || !filas) return null;
+  const cierres = filas.map(({ id, datos }) => {
+    const c = { id, doc_id: id };
+    for (const [k, v] of Object.entries(datos || {})) c[k] = comoTimestamp(v);
+    return c;
+  });
+  return { activa: activa.existe ? { doc_id: 'current', ...activa.datos } : null, cierres };
+}
+
+// ─── Lo que este panel acaba de escribir ──────────────────────────────────
+// Abrir y cerrar escriben por REST, y la pantalla se dibuja con lo que trae el
+// listener del SDK. Ese listener puede tardar minutos en traer el cambio (hace
+// cola detrás de ventas_por_dia y catálogo): el 10-12 la caja 207 quedó cerrada
+// en la base a las 08:49 y el panel seguía mostrando "Cerrar caja" y ningún
+// "Abrir caja". Hasta que el listener lo traiga, la pantalla usa lo escrito.
+// Gana el que tenga el `updated_at` más nuevo, así un cambio posterior de una
+// PC no queda tapado.
+const _escritoAca = { activa: null, cierres: new Map() };
+
+function masNuevo(local, remoto) {
+  if (!local) return false;
+  return !remoto || String(remoto.updated_at || '') < String(local.updated_at || '');
+}
+
+function recordarEscritura({ activa = null, cierre = null } = {}) {
+  if (activa) _escritoAca.activa = activa;
+  if (cierre) _escritoAca.cierres.set(String(cierre.register_id), cierre);
+}
+
+/** cierres_caja y caja_activa del store, con lo escrito acá encima si es más nuevo. */
+function conLoEscritoAca(cierresRaw, activa) {
+  let act = activa;
+  if (masNuevo(_escritoAca.activa, activa)) act = { ...(activa || {}), ..._escritoAca.activa };
+  else _escritoAca.activa = null;
+
+  if (!_escritoAca.cierres.size || !Array.isArray(cierresRaw)) return { cierres: cierresRaw, activa: act };
+  const lista = cierresRaw.map(c => {
+    const clave = String(c.register_id ?? c.id);
+    const local = _escritoAca.cierres.get(clave);
+    if (!local) return c;
+    if (!masNuevo(local, c)) { _escritoAca.cierres.delete(clave); return c; }
+    return { ...c, ...local };
+  });
+  // Una caja recién abierta todavía no está en el store: va primero, como en
+  // el orden por fecha de apertura descendente.
+  const presentes = new Set(lista.map(c => String(c.register_id ?? c.id)));
+  const nuevas = [..._escritoAca.cierres.values()].filter(c => !presentes.has(String(c.register_id)));
+  return { cierres: [...nuevas.map(c => ({ id: String(c.register_id), ...c })), ...lista], activa: act };
+}
 
 export async function renderCierres(container, db) {
   // Shell vacío al toque: mismo esqueleto que la pantalla final, para que no
@@ -36,7 +100,7 @@ export async function renderCierres(container, db) {
   // los campos total_* guardados en cierres_caja pueden quedar stale si una caja
   // multi-PC se cierra desde una sola PC y las demás siguen vendiendo → acá los
   // ignoramos y recomputamos por rango [apertura, cierre] contra los items.
-  const [todosRaw, catalogo, gastosAll, itemsRaw, cajaActivaSnap] = await Promise.all([
+  const [todosStore, catalogo, gastosAll, itemsRaw, cajaActivaStore] = await Promise.all([
     getCached('cierres:caja', async () => {
       const snap = await getDocs(query(collection(db, 'cierres_caja'), orderBy('fecha_apertura', 'desc')));
       return snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -70,6 +134,24 @@ export async function renderCierres(container, db) {
       return s.exists() ? s.data() : null;
     }, { ttl: 30 * 1000 }),
   ]);
+  // Al arrancar, el store pinta con la foto de la sesión anterior hasta que el
+  // listener entrega lo de verdad (medido el 10-12: casi un minuto mostrando la
+  // caja #205 abierta cuando la abierta era la #208). Con esa foto no se puede
+  // cerrar ni abrir nada: se pregunta al servidor por REST, que contesta al toque.
+  let cierresBase = todosStore, activaBase = cajaActivaStore, datosViejos = false;
+  if (isHydrated('cierres:caja') || isHydrated('caja_activa:current')) {
+    const fresco = await cajaDelServidor();
+    if (fresco) {
+      const porId = new Map((cierresBase || []).map(c => [String(c.id), c]));
+      for (const c of fresco.cierres) porId.set(String(c.id), { ...(porId.get(String(c.id)) || {}), ...c });
+      cierresBase = [...porId.values()]
+        .sort((a, b) => (toDate(b.fecha_apertura) || 0) - (toDate(a.fecha_apertura) || 0));
+      activaBase = fresco.activa;
+    } else {
+      datosViejos = true;
+    }
+  }
+  const { cierres: todosRaw, activa: cajaActivaSnap } = conLoEscritoAca(cierresBase, activaBase);
 
   const items = normalizarItems(itemsRaw, fechaInicioStr);
   const aggregateInRange = (apertura, cierre) => agregarEnRango(items, apertura, cierre);
@@ -291,7 +373,16 @@ export async function renderCierres(container, db) {
   // Botón cerrar caja desde web — pasamos el monto_inicial y los retiros del doc
   // de cierres_caja para calcular monto_esperado correctamente.
   const btnCerrarWeb = container.querySelector('#btn-cerrar-caja-web');
-  if (btnCerrarWeb && cajaAbiertaId != null) {
+  // Sin poder confirmar contra el servidor, los botones quedan quietos: cerrar
+  // sobre la foto vieja cerraría una caja que ya no es la abierta.
+  if (datosViejos) {
+    for (const b of [btnCerrarWeb, container.querySelector('#btn-abrir-caja-web')]) {
+      if (!b) continue;
+      b.disabled = true;
+      b.title = 'Actualizando la caja... esperá unos segundos.';
+    }
+  }
+  if (btnCerrarWeb && cajaAbiertaId != null && !datosViejos) {
     btnCerrarWeb.addEventListener('click', () => {
       const cajaCtx = {
         registerId:    cajaAbiertaId,
@@ -309,7 +400,7 @@ export async function renderCierres(container, db) {
 
   // Botón abrir caja desde web
   const btnAbrirWeb = container.querySelector('#btn-abrir-caja-web');
-  if (btnAbrirWeb) {
+  if (btnAbrirWeb && !datosViejos) {
     btnAbrirWeb.addEventListener('click', () => {
       openAbrirCajaModal(db, proximoRegId, () => {
         invalidateCache('cierres:caja');
@@ -406,9 +497,9 @@ function seguirCajaEnVivo(container, db, ctx) {
   // Recalcula la caja abierta con lo que ya tiene el store en memoria.
   // Cero lecturas a Firestore: son las mismas claves que pobló el listener.
   const recalcular = () => {
-    const cierresRaw = peekCacheValue('cierres:caja');
+    const { cierres: cierresRaw, activa } = conLoEscritoAca(
+      peekCacheValue('cierres:caja'), peekCacheValue('caja_activa:current'));
     const itemsRaw   = peekCacheValue('historial:ventas_dia:v3');
-    const activa     = peekCacheValue('caja_activa:current');
     if (!Array.isArray(cierresRaw) || !Array.isArray(itemsRaw)) return null;
 
     const activaId = (activa && activa.status === 'open')
@@ -907,20 +998,36 @@ export function openCerrarCajaModal(db, ctx, onDone) {
       // mismo commit: o queda cerrada con sus totales, o no cambia nada. El
       // cambio en caja_activa dispara los listeners de las PCs, que con la
       // caja abierta local también mergean su reporte.
+      // La pantalla puede estar mostrando una caja que ya no es la abierta (foto
+      // vieja, otra PC que cerró y abrió). Se pregunta al servidor antes de
+      // tocar nada: cerrar la equivocada deja la caja de verdad marcada cerrada.
+      const enLaBase = await leerDocRest('caja_activa', 'current', ['id', 'register_id', 'status'], { conSesion: true });
+      if (enLaBase?.existe) {
+        const d = enLaBase.datos || {};
+        const idBase = String(d.register_id ?? d.id ?? '');
+        if (d.status === 'open' && idBase && idBase !== String(registerId)) {
+          throw new Error(`La caja abierta ahora es la #${idBase}, no la #${registerId}. Refrescá la página.`);
+        }
+        if (d.status !== 'open' && idBase === String(registerId)) {
+          throw new Error(`La caja #${registerId} ya está cerrada. Refrescá la página para abrir la siguiente.`);
+        }
+      }
+      const activaCerrada = {
+        status:      'closed',
+        id:          Number(registerId),
+        register_id: Number(registerId),
+        session_id:  sessionId,
+        updated_at:  nowIso,
+      };
       await calcularYMergearStatsCaja(db, registerId, {
         monto_inicial, cajero, retiros, total_retiros,
         fecha_cierre: nowTs, session_id: sessionId,
         pendiente_conteo: true, cerrado_desde: 'web', updated_at: nowIso,
       }, [{
         tipo: 'actualizar', col: 'caja_activa', id: 'current', crearSiFalta: true,
-        datos: {
-          status:      'closed',
-          id:          Number(registerId),
-          register_id: Number(registerId),
-          session_id:  sessionId,
-          updated_at:  nowIso,
-        },
+        datos: activaCerrada,
       }]);
+      recordarEscritura({ activa: activaCerrada });
 
       close();
       if (typeof onDone === 'function') onDone();
@@ -1029,6 +1136,7 @@ async function calcularYMergearStatsCaja(db, registerId, extras = {}, extrasEscr
     { tipo: 'actualizar', col: 'cierres_caja', id: String(registerId), crearSiFalta: true, datos: stats },
     ...extrasEscrituras,
   ]);
+  recordarEscritura({ cierre: stats });
 
   return { total_ventas, total_efectivo, total_transferencia, total_transacciones };
 }
@@ -1136,97 +1244,42 @@ export function openAbrirCajaModal(db, sugerenciaId, onDone) {
         }
       } catch (_) { /* si falla, usamos sugerenciaId */ }
 
-      // Transaction: lockea caja_activa/current. Si una PC ya abrió una caja
-      // entre el render y el click, vemos status='open' y abortamos.
-      const cajaActivaRef = doc(db, 'caja_activa', 'current');
-      const newId = await runTransaction(db, async (tx) => {
-        const snap = await tx.get(cajaActivaRef);
-        if (snap.exists()) {
-          const data = snap.data();
-          if (data.status === 'open') {
-            throw new Error(`Ya hay una caja abierta (#${data.id}) — refrescá la página.`);
-          }
-        }
-        // Que el número no esté usado: con la sugerencia de respaldo podía
-        // caer sobre un cierre existente y pisarlo.
-        const yaExiste = await tx.get(doc(db, 'cierres_caja', String(nextId)));
-        if (yaExiste.exists()) {
-          throw new Error(`La caja #${nextId} ya existe — refrescá la página y probá de nuevo.`);
-        }
-
-        // Escritura 1: caja_activa/current → dispara listener apertura en PCs
-        // opening_date como Timestamp → desktop lo recibe como datetime y lo
-        // pasa a SQLite vía _to_ar_str (acepta datetime nativamente).
-        tx.set(cajaActivaRef, {
-          id:             nextId,
-          initial_amount: monto,
-          opening_date:   nowTs,
-          notes:          notas,
-          status:         'open',
-          updated_at:     nowIso,
-        });
-
-        // Escritura 2: cierres_caja/{id} con esquema base (igual que sync_open_register)
-        tx.set(doc(db, 'cierres_caja', String(nextId)), {
-          register_id:               nextId,
-          pc_id:                     'WEB',
-          session_id:                sessionId,
-          fecha_apertura:            nowTs,
-          fecha_cierre:              '',
-          cajero:                    notas || 'Web',
-          monto_inicial:             monto,
-          total_ventas:              0,
-          total_efectivo:            0,
-          total_transferencia:       0,
-          total_retiros:             0,
-          total_transacciones:       0,
-          num_ventas_efectivo:       0,
-          num_ventas_transferencia:  0,
-          monto_esperado:            monto,
-          monto_final:               0,
-          productos_vendidos:        [],
-          retiros:                   [],
-          abierto_desde:             'web',
-        });
-
-        return nextId;
-      });
-
-      // Auto-cerrar huérfanos: docs en cierres_caja con fecha_cierre vacío y
-      // register_id != newId. Quedan así si una caja se abandona sin cerrar
-      // (PC offline, cierre fallido, etc.). Cada huérfano recibe stats
-      // recalculados desde ventas_por_dia + fecha_cierre = ahora, así no
-      // queda como fantasma con $0.
-      try {
-        const orphSnap = await getDocs(query(
-          collection(db, 'cierres_caja'),
-          where('fecha_cierre', '==', '')
-        ));
-        const orphans = orphSnap.docs.filter(d => {
-          const data = d.data();
-          const rid = data.register_id != null ? Number(data.register_id) : null;
-          return rid !== null && rid !== Number(newId);
-        });
-        for (const d of orphans) {
-          const data = d.data();
-          await calcularYMergearStatsCaja(db, Number(data.register_id), {
-            monto_inicial:    Number(data.monto_inicial) || 0,
-            cajero:           data.cajero || '',
-            retiros:          data.retiros || [],
-            total_retiros:    Number(data.total_retiros) || 0,
-            fecha_cierre:     nowTs,
-            cerrado_desde:    'auto-orphan',
-            pendiente_conteo: false,
-            updated_at:       nowIso,
-          });
-        }
-        if (orphans.length > 0) {
-          console.log(`Auto-cerradas ${orphans.length} caja(s) huérfana(s) con stats recalculados:`,
-            orphans.map(d => d.id));
-        }
-      } catch (e) {
-        console.warn('No se pudieron auto-cerrar huérfanos:', e);
-      }
+      // opening_date como Timestamp → el POS lo recibe como datetime y lo pasa
+      // a SQLite vía _to_ar_str (acepta datetime nativamente).
+      const activaAbierta = {
+        id:             nextId,
+        initial_amount: monto,
+        opening_date:   nowTs,
+        notes:          notas,
+        status:         'open',
+        updated_at:     nowIso,
+      };
+      // Esquema base, igual que sync_open_register del POS.
+      const cierreNuevo = {
+        register_id:               nextId,
+        pc_id:                     'WEB',
+        session_id:                sessionId,
+        fecha_apertura:            nowTs,
+        fecha_cierre:              '',
+        cajero:                    notas || 'Web',
+        monto_inicial:             monto,
+        total_ventas:              0,
+        total_efectivo:            0,
+        total_transferencia:       0,
+        total_retiros:             0,
+        total_transacciones:       0,
+        num_ventas_efectivo:       0,
+        num_ventas_transferencia:  0,
+        monto_esperado:            monto,
+        monto_final:               0,
+        productos_vendidos:        [],
+        retiros:                   [],
+        abierto_desde:             'web',
+        updated_at:                nowIso,
+      };
+      await abrirCajaEnLaBase(db, nextId, activaAbierta, cierreNuevo);
+      recordarEscritura({ activa: activaAbierta, cierre: cierreNuevo });
+      const newId = nextId;
 
       close();
       if (typeof onDone === 'function') onDone();
@@ -1234,11 +1287,93 @@ export function openAbrirCajaModal(db, sugerenciaId, onDone) {
       setTimeout(() => {
         alertDialog({ title: 'Caja abierta', message: `Caja <b>#${escHtml(newId)}</b> abierta. Las PCs conectadas la detectarán en unos segundos.`, type: 'success' });
       }, 300);
+      // Las cajas que quedaron sin cerrar se cierran después de mostrar la
+      // nueva: son cuentas que pueden tardar y no tienen por qué frenar el botón.
+      cerrarHuerfanas(db, newId, nowTs, nowIso);
     } catch (e) {
       btn.disabled = false; btn.innerHTML = '<span class="material-icons" style="font-size:16px">lock_open</span>Abrir caja';
       alertDialog({ title: 'Error', message: 'No se pudo abrir la caja: ' + escHtml(e?.message || e), type: 'error' });
     }
   });
+}
+
+// Escribe la apertura: caja_activa/current abierta y cierres_caja/{id} nuevo,
+// en un solo commit. Primero por REST, que no hace cola detrás de los
+// listeners del SDK (la transacción del SDK podía quedarse colgada igual que el
+// cierre). El `crear` no pisa: si una PC usó ese número entre medio, el commit
+// entero se rechaza. Si la REST no responde, la transacción del SDK de siempre.
+async function abrirCajaEnLaBase(db, nextId, activa, cierre) {
+  const actual = await leerDocRest('caja_activa', 'current', ['id', 'status'], { conSesion: true });
+  if (actual) {
+    if (actual.existe && actual.datos?.status === 'open') {
+      throw new Error(`Ya hay una caja abierta (#${actual.datos.id}) — refrescá la página.`);
+    }
+    try {
+      await escribirLote(db, [
+        { tipo: 'crear',      col: 'cierres_caja', id: String(nextId), datos: cierre },
+        { tipo: 'reemplazar', col: 'caja_activa',  id: 'current',      datos: activa },
+      ]);
+    } catch (e) {
+      if (esDocumentoYaExistente(e)) {
+        throw new Error(`La caja #${nextId} ya existe — refrescá la página y probá de nuevo.`);
+      }
+      throw e;
+    }
+    return;
+  }
+
+  const cajaActivaRef = doc(db, 'caja_activa', 'current');
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(cajaActivaRef);
+    if (snap.exists() && snap.data().status === 'open') {
+      throw new Error(`Ya hay una caja abierta (#${snap.data().id}) — refrescá la página.`);
+    }
+    const yaExiste = await tx.get(doc(db, 'cierres_caja', String(nextId)));
+    if (yaExiste.exists()) {
+      throw new Error(`La caja #${nextId} ya existe — refrescá la página y probá de nuevo.`);
+    }
+    tx.set(cajaActivaRef, activa);
+    tx.set(doc(db, 'cierres_caja', String(nextId)), cierre);
+  });
+}
+
+// Cajas que quedaron sin cerrar (PC apagada, cierre fallido): se cierran con
+// sus totales recalculados desde ventas_por_dia, así no quedan como fantasma
+// con $0. Devuelve cuántas cerró.
+async function cerrarHuerfanas(db, idAbierta, nowTs, nowIso) {
+  try {
+    let filas = await consultarRest({
+      coleccion: 'cierres_caja', donde: { fecha_cierre: '' }, conSesion: true,
+    });
+    if (filas === null) {
+      const snap = await getDocs(query(collection(db, 'cierres_caja'), where('fecha_cierre', '==', '')));
+      filas = snap.docs.map(d => ({ id: d.id, datos: d.data() }));
+    }
+    const huerfanas = filas.filter(f => {
+      const rid = f.datos.register_id != null ? Number(f.datos.register_id) : null;
+      return rid !== null && rid !== Number(idAbierta);
+    });
+    for (const { datos } of huerfanas) {
+      await calcularYMergearStatsCaja(db, Number(datos.register_id), {
+        monto_inicial:    Number(datos.monto_inicial) || 0,
+        cajero:           datos.cajero || '',
+        retiros:          datos.retiros || [],
+        total_retiros:    Number(datos.total_retiros) || 0,
+        fecha_cierre:     nowTs,
+        cerrado_desde:    'auto-orphan',
+        pendiente_conteo: false,
+        updated_at:       nowIso,
+      });
+    }
+    if (huerfanas.length) {
+      console.log(`Auto-cerradas ${huerfanas.length} caja(s) huérfana(s) con stats recalculados:`,
+        huerfanas.map(f => f.id));
+    }
+    return huerfanas.length;
+  } catch (e) {
+    console.warn('No se pudieron auto-cerrar huérfanos:', e);
+    return 0;
+  }
 }
 
 export function openCierreModal(c, catByName, gastosAll, db, onSaved, ctx = {}) {
