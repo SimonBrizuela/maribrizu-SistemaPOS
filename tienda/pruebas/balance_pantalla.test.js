@@ -53,25 +53,50 @@ vi.mock('firebase/firestore', async () => {
     },
     // El merge de Firestore es recursivo para mapas: guardar el día 03 no
     // pisa los días 01 y 02 del mismo doc. El mock lo replica.
-    setDoc: async (ref, valores, opciones) => {
-      datos.escrituras.push({ tipo: 'set', ref, datos: valores, opciones });
-      const clave = `${ref?._col}/${ref?.id}`;
-      const esMapa = v => v && typeof v === 'object' && !Array.isArray(v);
-      const fusionar = (base, patch) => {
-        const out = { ...(base || {}) };
-        Object.entries(patch || {}).forEach(([k, v]) => {
-          if (v && v._borrar) { delete out[k]; return; }   // deleteField()
-          out[k] = (esMapa(v) && esMapa(out[k])) ? fusionar(out[k], v) : v;
-        });
-        return out;
+    // Los guardados del Balance caen al SDK en un lote: misma mezcla que setDoc.
+    writeBatch: () => {
+      const ops = [];
+      return {
+        set: (ref, valores, opciones) => ops.push(() => guardar(ref, valores, opciones)),
+        update: (ref, valores) => ops.push(() => actualizar(ref, valores)),
+        delete: () => {},
+        commit: async () => { for (const op of ops) await op(); },
       };
-      datos.docs[clave] = opciones?.merge ? fusionar(datos.docs[clave], valores) : { ...valores };
     },
+    setDoc: async (ref, valores, opciones) => guardar(ref, valores, opciones),
     onSnapshot: (q, cb) => {
       try { cb?.(snapshot(q?._col || q?.col?._col)); } catch (_) {}
       return () => {};
     },
   };
+  async function guardar(ref, valores, opciones) {
+    datos.escrituras.push({ tipo: 'set', ref, datos: valores, opciones });
+    const clave = `${ref?._col}/${ref?.id}`;
+    const esMapa = v => v && typeof v === 'object' && !Array.isArray(v);
+    const fusionar = (base, patch) => {
+      const out = { ...(base || {}) };
+      Object.entries(patch || {}).forEach(([k, v]) => {
+        if (v && v._borrar) { delete out[k]; return; }   // deleteField()
+        out[k] = (esMapa(v) && esMapa(out[k])) ? fusionar(out[k], v) : v;
+      });
+      return out;
+    };
+    datos.docs[clave] = opciones?.merge ? fusionar(datos.docs[clave], valores) : { ...valores };
+  }
+  // updateDoc con caminos ('meses.2026-08.rubros'): reemplaza ese campo entero.
+  async function actualizar(ref, valores) {
+    datos.escrituras.push({ tipo: 'update', ref, datos: valores });
+    const clave = `${ref?._col}/${ref?.id}`;
+    const doc = JSON.parse(JSON.stringify(datos.docs[clave] || {}));
+    for (const [camino, v] of Object.entries(valores)) {
+      const partes = camino.split('.');
+      let nivel = doc;
+      for (const p of partes.slice(0, -1)) nivel = (nivel[p] = nivel[p] || {});
+      if (v && v._borrar) delete nivel[partes.at(-1)];
+      else nivel[partes.at(-1)] = v;
+    }
+    datos.docs[clave] = doc;
+  }
 });
 vi.mock('../../webapp/src/firebase.js', () => ({ db: {}, app: {}, storage: {} }));
 vi.mock('../../webapp/src/auth.js', () => ({
@@ -84,6 +109,11 @@ vi.mock('../../webapp/src/store.js', () => ({
   ensureCollections: () => {}, onStoreChange: () => () => {},
   initStore: async () => {}, storeListo: async () => {},
 }));
+
+// La base de esta prueba es el Firestore falso del SDK. Los guardados del
+// Balance van primero por la REST: sin red, caen al SDK y llegan al falso.
+// (La REST misma se prueba en balance_guardar_rest.test.js.)
+globalThis.fetch = async () => { throw new Error('sin red en la prueba'); };
 
 const ing = (motivo, medio, monto) => ({ motivo, medio, monto });
 const com = (proveedor, rubro, medio, monto) => ({ proveedor, rubro, medio, monto });

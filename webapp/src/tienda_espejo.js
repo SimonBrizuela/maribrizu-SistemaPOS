@@ -1329,7 +1329,7 @@ export async function borrarDoc(db, col, id) {
 }
 
 /**
- * @param {Array<{tipo: 'actualizar'|'reemplazar'|'borrar', col: string, id: string,
+ * @param {Array<{tipo: 'actualizar'|'fusionar'|'reemplazar'|'crear'|'borrar', col: string, id: string,
  *                datos?: object, marcaTiempo?: string|null, crearSiFalta?: boolean}>} escrituras
  */
 export async function escribirLote(db, escrituras) {
@@ -1353,14 +1353,54 @@ export function armarEscrituras(escrituras) {
       const fields = {};
       const fieldPaths = [];
       for (const [clave, valor] of Object.entries(e.datos || {})) {
-        if (esHoraDelServidor(valor)) { marcas.push(clave); continue; }
-        fieldPaths.push(rutaDeCampo(clave));
+        // `rutasConPunto`: la clave es un camino como en updateDoc
+        // ('meses.2026-12.rubros'); sin eso, un punto es parte del nombre.
+        const camino = e.rutasConPunto ? clave.split('.') : [clave];
+        const ruta = camino.map(rutaDeCampo).join('.');
+        if (esHoraDelServidor(valor)) { marcas.push(e.rutasConPunto ? camino : clave); continue; }
+        fieldPaths.push(ruta);
         // En la máscara pero sin valor: eso es borrar el campo.
-        if (valor !== undefined) fields[clave] = codificarValor(valor);
+        if (valor === undefined || esBorrarCampo(valor)) continue;
+        let nivel = fields;
+        for (const parte of camino.slice(0, -1)) {
+          nivel[parte] = nivel[parte] || { mapValue: { fields: {} } };
+          nivel = nivel[parte].mapValue.fields;
+        }
+        nivel[camino[camino.length - 1]] = codificarValor(valor);
       }
       const w = { update: { name, fields }, updateMask: { fieldPaths } };
       if (!e.crearSiFalta) w.currentDocument = { exists: true };
       if (marcas.length) w.updateTransforms = marcas.map(transformacionDeHora);
+      return w;
+    }
+
+    // fusionar: lo mismo que setDoc con { merge: true } del SDK. La máscara
+    // lleva cada hoja del objeto (no las claves de arriba): así `{ dias: { '10':
+    // {...} } }` toca solo el día 10 y deja el resto del mes como estaba.
+    if (e.tipo === 'fusionar') {
+      const fieldPaths = [];
+      const hojas = (obj, ruta) => {
+        const fields = {};
+        for (const [clave, valor] of Object.entries(obj || {})) {
+          if (valor === undefined) continue;
+          const camino = [...ruta, clave];
+          if (esHoraDelServidor(valor)) { marcas.push(camino); continue; }
+          if (esBorrarCampo(valor)) { fieldPaths.push(camino.map(rutaDeCampo).join('.')); continue; }
+          if (esMapa(valor) && Object.keys(valor).length) {
+            const hijos = hojas(valor, camino);
+            if (Object.keys(hijos).length) fields[clave] = { mapValue: { fields: hijos } };
+            continue;
+          }
+          fieldPaths.push(camino.map(rutaDeCampo).join('.'));
+          fields[clave] = codificarValor(valor);
+        }
+        return fields;
+      };
+      const fields = hojas(e.datos, []);
+      const w = { update: { name, fields }, updateMask: { fieldPaths } };
+      if (marcas.length) {
+        w.updateTransforms = marcas.map(transformacionDeHora);
+      }
       return w;
     }
 
@@ -1384,8 +1424,20 @@ function esHoraDelServidor(valor) {
   return valor?._methodName === 'serverTimestamp';
 }
 
+function esBorrarCampo(valor) {
+  return valor?._methodName === 'deleteField';
+}
+
+// Un objeto común (no Date, Timestamp, array ni centinela del SDK).
+function esMapa(valor) {
+  return valor !== null && typeof valor === 'object' && !Array.isArray(valor)
+    && !(valor instanceof Date) && typeof valor.toDate !== 'function'
+    && typeof valor._methodName !== 'string';
+}
+
 function transformacionDeHora(campo) {
-  return { fieldPath: rutaDeCampo(campo), setToServerValue: 'REQUEST_TIME' };
+  const ruta = Array.isArray(campo) ? campo.map(rutaDeCampo).join('.') : rutaDeCampo(campo);
+  return { fieldPath: ruta, setToServerValue: 'REQUEST_TIME' };
 }
 
 /** El commit se rechazó porque un `crear` encontró el documento ya hecho. */
@@ -1446,6 +1498,7 @@ async function escribirLoteSdk(db, escrituras) {
   for (const e of escrituras) {
     const referencia = doc(db, e.col, e.id);
     if (e.tipo === 'borrar') { lote.delete(referencia); continue; }
+    if (e.tipo === 'fusionar') { lote.set(referencia, e.datos || {}, { merge: true }); continue; }
     if (e.tipo === 'actualizar') {
       const datos = {};
       for (const [clave, valor] of Object.entries(e.datos || {})) {
@@ -1456,7 +1509,8 @@ async function escribirLoteSdk(db, escrituras) {
       // de la REST reemplaza el campo entero. Borrando un aviso de rubro con la
       // REST caída, por una puerta el mapa quedaba sin la clave y por la otra
       // el aviso borrado seguía ahí. Las dos tienen que hacer lo mismo.
-      if (e.crearSiFalta) lote.set(referencia, datos, { mergeFields: Object.keys(datos) });
+      if (e.rutasConPunto) lote.update(referencia, datos);
+      else if (e.crearSiFalta) lote.set(referencia, datos, { mergeFields: Object.keys(datos) });
       else lote.update(referencia, datos);
       continue;
     }

@@ -9,10 +9,10 @@
 // + autocompletar de ventas reales para meses nuevos. Todo editable a mano.
 // Persiste en control_config/balance vía load/saveBalanceConfig (merge recursivo).
 
-import { loadBalanceConfig, saveBalanceConfig, invalidateBalanceConfig, loadDiasMes, saveDiasMes, invalidateDiasMes, parseArDate, isVentaVarios2, saveControlConfig, leerDocFresco } from '../config.js';
+import { loadBalanceConfig, saveBalanceConfig, invalidateBalanceConfig, loadDiasMes, saveDiasMes, invalidateDiasMes, parseArDate, isVentaVarios2, saveControlConfig, leerDocFresco, actualizarConfigRest, reemplazarConfigRest } from '../config.js';
 import { BALANCE_SEED } from './balance_seed.js';
 import { getCached, putCacheValue } from '../cache.js';
-import { collection, getDocs, getDoc, query, orderBy, limit, doc, setDoc, updateDoc, deleteField, serverTimestamp } from 'firebase/firestore';
+import { collection, getDocs, getDoc, query, orderBy, limit, doc, deleteField } from 'firebase/firestore';
 import { cssVar } from '../theme.js';
 import { confirmDialog, alertDialog, promptDialog } from '../components/dialogs.js';
 import { refreshVencimientos, setPagosMesFromDias } from './calendario_core.js';
@@ -694,7 +694,7 @@ async function persistFijos() {
 // Al borrar un fijo: persiste el array nuevo Y limpia los override/exclusiones
 // huérfanos de ese id en todos los meses (deleteField sobre el mapa anidado).
 async function removeFijoEverywhere(removedId) {
-  const updates = { montosFijos: cfg.montosFijos, updatedAt: serverTimestamp() };
+  const updates = { montosFijos: cfg.montosFijos };
   for (const [ym, mes] of Object.entries(cfg.meses || {})) {
     if (mes.fijosOverride && removedId in mes.fijosOverride) {
       delete mes.fijosOverride[removedId];
@@ -706,7 +706,7 @@ async function removeFijoEverywhere(removedId) {
     }
   }
   try {
-    await updateDoc(doc(db, 'control_config', 'balance'), updates);
+    await actualizarConfigRest(db, 'balance', updates);
     invalidateBalanceConfig();
     recordBal('Eliminar fijo');
     refreshVencimientos(db);
@@ -746,9 +746,8 @@ async function excluirFijoEnMeses(fijoId, targets, label) {
 // Las mutaciones de cfg en memoria son optimistas; si la escritura falla,
 // re-sincronizamos cfg desde Firestore y re-renderizamos para deshacerlas.
 async function updateDocBalance(updates) {
-  const payload = { ...updates, updatedAt: serverTimestamp() };
   try {
-    await updateDoc(doc(db, 'control_config', 'balance'), payload);
+    await actualizarConfigRest(db, 'balance', updates);
     invalidateBalanceConfig();
   } catch (err) {
     console.error('[balance] updateDocBalance error:', err);
@@ -813,9 +812,9 @@ function recordDias(ym, label, dd) {
 async function restoreBal(content) {
   // Escribir a Firestore PRIMERO; recién si tiene éxito tocamos memoria (si falla,
   // histApply repone la entrada y el estado en memoria queda intacto).
-  await setDoc(doc(db, 'control_config', 'balance'), {
+  await reemplazarConfigRest(db, 'balance', {
     version: content.version ?? 1, rubros: content.rubros || [], agregados: content.agregados || [],
-    montosFijos: content.montosFijos || [], meses: content.meses || {}, updatedAt: serverTimestamp(),
+    montosFijos: content.montosFijos || [], meses: content.meses || {},
   });
   Object.assign(cfg, hclone(content));
   snapBal = hclone(content);
@@ -828,9 +827,9 @@ async function restoreDias(ym, dias) {
   // apertura vigente para no borrarla al deshacer/rehacer una edición de día.
   let apertura = (curDiasDoc && curDiasDoc.ym === ym) ? curDiasDoc.apertura : undefined;
   if (apertura === undefined) { const d = await loadDiasMes(db, ym); apertura = d && d.apertura; }
-  const payload = { ym, origen, dias: dias || {}, updatedAt: serverTimestamp() };
+  const payload = { ym, origen, dias: dias || {} };
   if (apertura) payload.apertura = apertura;
-  await setDoc(doc(db, 'control_config', `dias_${ym}`), payload);
+  await reemplazarConfigRest(db, `dias_${ym}`, payload);
   snapDias[ym] = hclone(dias);
   if (curDiasDoc && curDiasDoc.ym === ym) curDiasDoc.dias = hclone(dias);
   invalidateDiasMes(ym);

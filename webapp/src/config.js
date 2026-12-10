@@ -1,5 +1,5 @@
 import { doc, getDoc, getDocFromCache, getDocFromServer, setDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
-import { getCached, invalidateCache, setCacheValue } from './cache.js';
+import { getCached, invalidateCache, setCacheValue, peekCacheValue, putCacheValue } from './cache.js';
 
 // Default: 2026-04-18 — día que empezamos a usar el sistema en serio.
 // Todo lo anterior a esta fecha se considera data de prueba y se oculta.
@@ -140,9 +140,12 @@ export async function leerDocRapido(ref, {
   const _t0 = performance.now();
   const ms = () => (performance.now() - _t0).toFixed(0);
 
-  // 1. Cache local del SDK, si tiene el doc. Revalida en segundo plano.
+  // 1. Cache local del SDK, si tiene el doc. Revalida en segundo plano. Si el
+  // doc se escribió por REST en esta sesión, el cache del SDK está atrasado.
   let enCache = null;
-  try { enCache = await getDocFromCache(ref); } catch (_) { enCache = null; }
+  if (!_escritosPorRest.has(ref?.path)) {
+    try { enCache = await getDocFromCache(ref); } catch (_) { enCache = null; }
+  }
   if (enCache && enCache.exists()) {
     console.log(`[config] ✓ ${nombre} (cache) en ${ms()}ms`);
     leerDocFresco(ref)
@@ -191,12 +194,7 @@ export async function loadBalanceConfig(db) {
  * sin pisar los demás. Los arrays (ej montosFijos) se reemplazan completos.
  */
 export async function saveBalanceConfig(db, partial) {
-  await setDoc(
-    doc(db, 'control_config', 'balance'),
-    { ...partial, updatedAt: serverTimestamp() },
-    { merge: true }
-  );
-  invalidateCache(BAL_KEY);
+  await fusionarConfig(db, 'balance', BAL_KEY, partial);
 }
 
 /** Fuerza el refetch del balance (tras importar histórico, etc). */
@@ -215,12 +213,75 @@ export async function loadDiasMes(db, ym) {
 
 /** Guarda (merge) el detalle diario de un mes. El merge recursivo no pisa otros días. */
 export async function saveDiasMes(db, ym, partial) {
-  await setDoc(
-    doc(db, 'control_config', `dias_${ym}`),
-    { ym, ...partial, updatedAt: serverTimestamp() },
-    { merge: true }
-  );
-  invalidateCache(diasKey(ym));
+  await fusionarConfig(db, `dias_${ym}`, diasKey(ym), { ym, ...partial });
+}
+
+// ── Guardado del Balance por REST ─────────────────────────────────────────────
+// El setDoc del SDK hace cola detrás de los listeners: medido el 10-12 contra
+// producción, ~0,75 s por guardado en régimen y 25-28 s el primero después de
+// abrir el panel, y uno detrás del otro. Cada dato del Día por día esperaba eso
+// antes de mover la Caja actual. Por REST son ~0,07 s. Mismo efecto que el
+// setDoc con merge (tipo `fusionar`); si la REST no responde, el SDK.
+//
+// Después de escribir por REST, el cache local del SDK no tiene el cambio: el
+// doc queda marcado para que leerDocRapido no lo lea de ahí, y el cache de la
+// app se actualiza con la mezcla en memoria en vez de releer.
+const _escritosPorRest = new Set();
+
+async function fusionarConfig(db, docId, cacheKey, partial) {
+  const { escribirLote } = await import('./tienda_espejo.js');
+  await escribirLote(db, [{
+    tipo: 'fusionar', col: 'control_config', id: docId,
+    datos: { ...partial, updatedAt: serverTimestamp() },
+  }]);
+  _escritosPorRest.add(`control_config/${docId}`);
+  const previo = peekCacheValue(cacheKey);
+  if (previo && typeof previo === 'object') {
+    putCacheValue(cacheKey, fusionarEnMemoria(previo, { ...partial, updatedAt: Timestamp.now() }));
+  } else {
+    invalidateCache(cacheKey);
+  }
+}
+
+/**
+ * updateDoc de control_config/<docId> por REST: las claves son caminos con
+ * punto ('meses.2026-12.rubros') y deleteField() borra. Falla si el doc no
+ * existe, como updateDoc. El que llama vuelve a leer: el cache se invalida.
+ */
+export async function actualizarConfigRest(db, docId, caminos) {
+  const { escribirLote } = await import('./tienda_espejo.js');
+  await escribirLote(db, [{
+    tipo: 'actualizar', col: 'control_config', id: docId, rutasConPunto: true,
+    datos: { ...caminos, updatedAt: serverTimestamp() },
+  }]);
+  _escritosPorRest.add(`control_config/${docId}`);
+}
+
+/** El doc entero de control_config/<docId>, con `updatedAt` del servidor. */
+export async function reemplazarConfigRest(db, docId, datos) {
+  const { escribirLote } = await import('./tienda_espejo.js');
+  await escribirLote(db, [{
+    tipo: 'reemplazar', col: 'control_config', id: docId, datos, marcaTiempo: 'updatedAt',
+  }]);
+  _escritosPorRest.add(`control_config/${docId}`);
+}
+
+// Mezcla `cambios` sobre `base` como lo hace Firestore con merge: los mapas se
+// recorren, el resto se reemplaza y deleteField() borra. No toca `base`.
+export function fusionarEnMemoria(base, cambios) {
+  const out = { ...(base || {}) };
+  for (const [clave, valor] of Object.entries(cambios || {})) {
+    if (valor === undefined) continue;
+    if (valor?._methodName === 'deleteField') { delete out[clave]; continue; }
+    const esMapa = valor !== null && typeof valor === 'object' && !Array.isArray(valor)
+      && !(valor instanceof Date) && typeof valor.toDate !== 'function' && typeof valor._methodName !== 'string';
+    const baseMapa = out[clave] !== null && typeof out[clave] === 'object' && !Array.isArray(out[clave])
+      && typeof out[clave].toDate !== 'function';
+    out[clave] = esMapa && Object.keys(valor).length
+      ? fusionarEnMemoria(baseMapa ? out[clave] : {}, valor)
+      : valor;
+  }
+  return out;
 }
 
 /** Invalida el cache del detalle diario de un mes (tras restaurar por undo/redo). */
