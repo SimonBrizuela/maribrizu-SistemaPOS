@@ -1585,6 +1585,9 @@ function gaugeShell() {
 
 // ── Pintado: gauge ────────────────────────────────────────────────────────────
 function paintGauge() {
+  // Si se fueron de la pantalla mientras cargaba, no hay dónde pintar.
+  const host = document.getElementById('cc-gauge');
+  if (!host) return;
   const s = _state;
   const b = s.budget;
   const disp = budgetActivo();
@@ -1622,7 +1625,7 @@ function paintGauge() {
     `<div class="cc-gauge-hint"><span class="material-icons">info</span>
        El día de hoy no tiene caja cargada en el Balance — el número puede quedar corto.</div>`;
 
-  document.getElementById('cc-gauge').innerHTML = `
+  host.innerHTML = `
     <div class="cc-gauge-head">
       <div class="cc-gauge-label">Podés gastar en producto <span class="cc-gauge-periodo">${periodoLabel}</span></div>
       <div class="cc-gauge-actions">

@@ -140,26 +140,47 @@ export async function leerDocRapido(ref, {
   const _t0 = performance.now();
   const ms = () => (performance.now() - _t0).toFixed(0);
 
-  // 1. Cache local del SDK, si tiene el doc. Revalida en segundo plano. Si el
-  // doc se escribió por REST en esta sesión, el cache del SDK está atrasado.
-  let enCache = null;
-  if (!_escritosPorRest.has(ref?.path)) {
-    try { enCache = await getDocFromCache(ref); } catch (_) { enCache = null; }
-  }
-  if (enCache && enCache.exists()) {
+  // 1. Cache local del SDK y REST a la vez; gana el primero que contesta.
+  // El getDocFromCache también hace cola: mientras el SDK levanta de IndexedDB
+  // ventas_por_dia (57 mil docs) y ventas (25 mil), cada doc tardaba 26 s en
+  // este equipo y más en la notebook del local, con Control Total girando
+  // (11-12). La REST contesta en ~0,1 s. Si el doc se escribió por REST en
+  // esta sesión, el cache del SDK está atrasado y no se consulta.
+  const pedidoRest = leerDocDelServidor(ref);
+  const desdeCache = _escritosPorRest.has(ref?.path)
+    ? Promise.reject(new Error('cache atrasado'))
+    : getDocFromCache(ref).then(s => {
+      if (!s.exists()) throw new Error('no está en cache');
+      return s;
+    });
+  const desdeRest = pedidoRest.then(r => {
+    if (!r) throw new Error('rest no respondió');
+    return r;
+  });
+  let ganador = null;
+  try {
+    ganador = await Promise.any([
+      desdeCache.then(snap => ({ via: 'cache', snap })),
+      desdeRest.then(rest => ({ via: 'rest', rest })),
+    ]);
+  } catch (_) { ganador = null; }
+
+  if (ganador?.via === 'cache') {
     console.log(`[config] ✓ ${nombre} (cache) en ${ms()}ms`);
-    leerDocFresco(ref)
+    // Revalida con la REST que ya estaba en camino; si no respondió, el SDK.
+    pedidoRest
+      .then(r => r || leerDocFresco(ref))
       .then(fresh => {
         if (!fresh.existe) return;
         if (cacheKey) setCacheValue(cacheKey, fresh.datos);
         alRevalidar?.(fresh.datos);
       })
       .catch(() => {});
-    return enCache.data();
+    return ganador.snap.data();
   }
 
   // 2. REST: no hace cola detrás de los listeners.
-  const rest = await leerDocDelServidor(ref);
+  const rest = ganador?.via === 'rest' ? ganador.rest : null;
   if (rest) {
     console.log(`[config] ✓ ${nombre} (rest) en ${ms()}ms${rest.existe ? '' : ' — no existe'}`);
     return rest.existe ? rest.datos : vacio;
