@@ -15,7 +15,8 @@
  * ver, cuatro sonidos seguidos al abrir la página son ruido. Sale un único
  * resumen y desde ahí sí, cada pedido nuevo avisa solo.
  */
-import { collection, query, orderBy, limit, onSnapshot, doc, updateDoc } from 'firebase/firestore';
+import { collection, query, orderBy, limit, onSnapshot, doc } from 'firebase/firestore';
+import { updateDoc } from './firestore_rapido.js';
 import { mostrarToast } from './components/toasts.js';
 
 let _db = null;

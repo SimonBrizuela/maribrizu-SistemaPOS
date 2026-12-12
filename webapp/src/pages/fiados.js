@@ -22,8 +22,9 @@
  */
 
 import {
-  collection, addDoc, doc, updateDoc, serverTimestamp, writeBatch, getDocs, query, orderBy
+  collection, doc, serverTimestamp, getDocs, query, orderBy,
 } from 'firebase/firestore';
+import { addDoc, updateDoc, writeBatch } from '../firestore_rapido.js';
 import { getCached, peekCacheValue } from '../cache.js';
 import { consultarRapido } from '../config.js';
 import { onStoreChange } from '../store.js';

@@ -116,8 +116,9 @@ describe('entregar desde el panel', () => {
     preparar();
     const { registrarEntrega } = await import('../../webapp/src/entregar_pedido.js');
     await registrarEntrega({}, 'k1');
+    // El renglón se manda sin esperar respuesta: llega un instante después.
+    await vi.waitFor(() => expect(escritas('set', 'tienda_pedidos_eventos')).toHaveLength(1));
     const ev = escritas('set', 'tienda_pedidos_eventos');
-    expect(ev).toHaveLength(1);
     expect(ev[0].datos).toMatchObject({ pedido_id: 'k1', accion: 'entregar', origen: 'panel', detalle: 'descontó el stock' });
     expect(ev[0].datos.stock[0]).toMatchObject({ id: 'p1' });
   });
@@ -170,6 +171,7 @@ describe('entregar desde el panel', () => {
     const { registrarEntrega } = await import('../../webapp/src/entregar_pedido.js');
     await registrarEntrega({}, 'k1', { usuario: 'mari@liceo.com' });
     expect(datos.base['tienda_pedidos/k1'].stock_descontado_por.cajero).toBe('');
+    await vi.waitFor(() => expect(escritas('set', 'tienda_pedidos_eventos')).toHaveLength(1));
     expect(escritas('set', 'tienda_pedidos_eventos')[0].datos.cajero).toBe('mari@liceo.com');
   });
 

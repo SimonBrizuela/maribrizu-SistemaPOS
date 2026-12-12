@@ -26,7 +26,8 @@
  * aparte, en Ocultos (ver fotos_ocultas.js). Se mueve en el momento, con la fila
  * yéndose de a poco, y lo que oculta otra pestaña se va solo.
  */
-import { collection, doc, getDoc, getDocs, onSnapshot, orderBy, query } from 'firebase/firestore';
+import { collection, doc, getDocs, onSnapshot, orderBy, query } from 'firebase/firestore';
+import { getDoc } from '../firestore_rapido.js';
 import { getCached, peekCacheValue } from '../cache.js';
 import { leerDocRapido, consultarRapido } from '../config.js';
 import { onStoreChange } from '../store.js';

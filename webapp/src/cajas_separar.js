@@ -17,9 +17,9 @@
  * correrlo dos veces deja lo mismo que correrlo una.
  */
 import {
-  collection, query, where, getDocs, getDoc, doc, setDoc, updateDoc, writeBatch, deleteField, Timestamp,
-  runTransaction,
+  doc, deleteField, Timestamp,
 } from 'firebase/firestore';
+import { setDoc, updateDoc, writeBatch, runTransaction, getDoc, consultarIguales } from './firestore_rapido.js';
 import { fechaDMYtoYMD, isItemVarios2 } from './config.js';
 import { repartoDeItem } from './medios_de_pago.js';
 import { diaAR, aFecha } from './cajas_dias.js';
@@ -58,12 +58,10 @@ export async function chequearIdLibre(db, id) {
   const cierre = await getDoc(doc(db, 'cierres_caja', String(rid)));
   if (cierre.exists()) problemas.push(`ya existe el cierre #${rid}`);
 
-  const renglones = await getDocs(query(
-    collection(db, 'ventas_por_dia'), where('cash_register_id', '==', rid)));
+  const renglones = await consultarIguales(db, 'ventas_por_dia', { cash_register_id: rid });
   if (renglones.size > 0) problemas.push(`hay ${renglones.size} renglones de venta con el número ${rid}`);
 
-  const ventas = await getDocs(query(
-    collection(db, 'ventas'), where('cash_register_id', '==', rid)));
+  const ventas = await consultarIguales(db, 'ventas', { cash_register_id: rid });
   if (ventas.size > 0) problemas.push(`hay ${ventas.size} ventas con el número ${rid}`);
 
   return { id: rid, libre: problemas.length === 0, problemas };
@@ -197,7 +195,7 @@ async function repartirColeccion(db, nombre, ids, mapaDias, idOriginal, diaDelDo
   };
 
   for (const id of ids) {
-    const snap = await getDocs(query(collection(db, nombre), where('cash_register_id', '==', Number(id))));
+    const snap = await consultarIguales(db, nombre, { cash_register_id: Number(id) });
     for (const d of snap.docs) {
       mirados++;
       const datos = d.data() || {};
@@ -234,8 +232,7 @@ export async function verificarDespuesDeEscribir(db, plan) {
   const detalles = [];
 
   for (const caja of plan.cajas) {
-    const snap = await getDocs(query(
-      collection(db, 'ventas_por_dia'), where('cash_register_id', '==', Number(caja.id))));
+    const snap = await consultarIguales(db, 'ventas_por_dia', { cash_register_id: Number(caja.id) });
 
     let efectivo = 0, transferencia = 0;
     const ventas = new Set();

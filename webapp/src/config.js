@@ -1,4 +1,6 @@
-import { doc, getDoc, getDocFromCache, getDocFromServer, setDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { doc, getDoc, getDocFromCache, getDocFromServer, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { setDoc } from './firestore_rapido.js';
+import { fueEscritoPorRest, marcarEscritoPorRest } from './escritos_rest.js';
 import { getCached, invalidateCache, setCacheValue, peekCacheValue, putCacheValue } from './cache.js';
 
 // Default: 2026-04-18 — día que empezamos a usar el sistema en serio.
@@ -147,7 +149,7 @@ export async function leerDocRapido(ref, {
   // (11-12). La REST contesta en ~0,1 s. Si el doc se escribió por REST en
   // esta sesión, el cache del SDK está atrasado y no se consulta.
   const pedidoRest = leerDocDelServidor(ref);
-  const desdeCache = _escritosPorRest.has(ref?.path)
+  const desdeCache = fueEscritoPorRest(ref?.path)
     ? Promise.reject(new Error('cache atrasado'))
     : getDocFromCache(ref).then(s => {
       if (!s.exists()) throw new Error('no está en cache');
@@ -247,7 +249,6 @@ export async function saveDiasMes(db, ym, partial) {
 // Después de escribir por REST, el cache local del SDK no tiene el cambio: el
 // doc queda marcado para que leerDocRapido no lo lea de ahí, y el cache de la
 // app se actualiza con la mezcla en memoria en vez de releer.
-const _escritosPorRest = new Set();
 
 async function fusionarConfig(db, docId, cacheKey, partial) {
   const { escribirLote } = await import('./tienda_espejo.js');
@@ -255,7 +256,7 @@ async function fusionarConfig(db, docId, cacheKey, partial) {
     tipo: 'fusionar', col: 'control_config', id: docId,
     datos: { ...partial, updatedAt: serverTimestamp() },
   }]);
-  _escritosPorRest.add(`control_config/${docId}`);
+  marcarEscritoPorRest(`control_config/${docId}`);
   const previo = peekCacheValue(cacheKey);
   if (previo && typeof previo === 'object') {
     putCacheValue(cacheKey, fusionarEnMemoria(previo, { ...partial, updatedAt: Timestamp.now() }));
@@ -275,7 +276,7 @@ export async function actualizarConfigRest(db, docId, caminos) {
     tipo: 'actualizar', col: 'control_config', id: docId, rutasConPunto: true,
     datos: { ...caminos, updatedAt: serverTimestamp() },
   }]);
-  _escritosPorRest.add(`control_config/${docId}`);
+  marcarEscritoPorRest(`control_config/${docId}`);
 }
 
 /** El doc entero de control_config/<docId>, con `updatedAt` del servidor. */
@@ -284,7 +285,7 @@ export async function reemplazarConfigRest(db, docId, datos) {
   await escribirLote(db, [{
     tipo: 'reemplazar', col: 'control_config', id: docId, datos, marcaTiempo: 'updatedAt',
   }]);
-  _escritosPorRest.add(`control_config/${docId}`);
+  marcarEscritoPorRest(`control_config/${docId}`);
 }
 
 // Mezcla `cambios` sobre `base` como lo hace Firestore con merge: los mapas se

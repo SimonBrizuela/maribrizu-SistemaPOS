@@ -12,7 +12,8 @@
  * se defiende solo (`pos_system/models/tombstones.py`): una lápida anterior al
  * producto no borra nada.
  */
-import { doc, deleteDoc, writeBatch } from 'firebase/firestore';
+import { doc } from 'firebase/firestore';
+import { deleteDoc, writeBatch } from './firestore_rapido.js';
 
 // Firestore admite 500 operaciones por lote; 400 deja aire.
 export const POR_LOTE = 400;

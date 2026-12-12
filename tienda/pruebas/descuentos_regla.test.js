@@ -35,7 +35,7 @@ const lote = { update: vi.fn(), set: vi.fn(), delete: vi.fn(), commit: vi.fn(asy
 // El aviso de stock escribe por el SDK y no por REST: sus espías van acá.
 const sdk = { updateDoc: vi.fn(async () => {}), deleteDoc: vi.fn(async () => {}) };
 vi.mock('firebase/firestore', () => ({
-  doc: (_db, col, id) => ({ col, id }),
+  doc: (_db, col, id) => ({ col, id, path: `${col}/${id}` }),
   getDoc: vi.fn(async () => ({ exists: () => false })),
   getDocFromCache: vi.fn(), collection: vi.fn(), query: vi.fn(), orderBy: vi.fn(),
   limit: vi.fn(), getDocs: vi.fn(async () => ({ docs: [] })),
@@ -564,13 +564,17 @@ describe('espejar un producto con un descuento vigente', () => {
    * $1.874 con la cinta "−20%" puesta, hasta la corrida siguiente del sync.
    */
   it('un conteo de stock no devuelve el color al precio de lista', async () => {
-    conRed();
+    const commits = conRed();
 
     await avisarStockALaTienda({}, 'A', 12, { ...CARTULINA,
       conjunto_colores: [{ color: 'CELESTE', unidades: 1, restante: 2, precio: 1874 }],
     });
 
-    expect(sdk.updateDoc).toHaveBeenCalledWith({ col: 'tienda_productos', id: 'A' }, {
+    // Va por la REST (firestore_rapido): un update de esos dos campos solos.
+    const escrito = commits.find(w => w.update?.name?.endsWith('/tienda_productos/A'));
+    expect(escrito.updateMask.fieldPaths.sort()).toEqual(['stock', 'variedades']);
+    expect(escrito.currentDocument).toEqual({ exists: true });
+    expect(decodificarCampos(escrito.update.fields)).toEqual({
       stock: 12,
       variedades: [{ nombre: 'Celeste', stock: 12, precio: 1499, precio_anterior: 1874,
                      imagen: null }],

@@ -6,7 +6,8 @@
  * Firestore (colección "facturas") y genera un comprobante imprimible con QR.
  */
 
-import { collection, addDoc, getDocs, query, orderBy, limit } from 'firebase/firestore';
+import { collection, getDocs, query, orderBy, limit } from 'firebase/firestore';
+import { addDoc } from '../firestore_rapido.js';
 import { getCached, invalidateCache } from '../cache.js';
 import { leerDocRapido, consultarRapido } from '../config.js';
 import { alertDialog } from '../components/dialogs.js';
@@ -914,7 +915,8 @@ function bindConfigForm(container, db) {
     data.punto_venta = parseInt(data.punto_venta) || 1;
 
     try {
-      const { doc, setDoc } = await import('firebase/firestore');
+      const { doc } = await import('firebase/firestore');
+      const { setDoc } = await import('../firestore_rapido.js');
       await setDoc(doc(db, 'config', 'afip'), data, { merge: true });
       _emisorConfig = data;
       st.className = 'fact-status success';

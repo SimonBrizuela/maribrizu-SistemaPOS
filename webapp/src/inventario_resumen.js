@@ -14,7 +14,8 @@
  * Lo mantiene la webapp (no el POS): evita un release del .exe y un backfill.
  * El shape soporta que en el futuro el POS incremente contadores por venta.
  */
-import { collection, getDocs, query, orderBy, limit, doc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { collection, getDocs, query, orderBy, limit, doc, serverTimestamp } from 'firebase/firestore';
+import { setDoc } from './firestore_rapido.js';
 import { getCached, peekCacheValue } from './cache.js';
 import { leerDocRapido } from './config.js';
 import { ensureCollections } from './store.js';

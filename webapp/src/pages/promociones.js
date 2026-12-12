@@ -1,7 +1,7 @@
 import {
-  collection, getDocs, addDoc, updateDoc, deleteDoc,
-  doc, query, orderBy, serverTimestamp, Timestamp
+  collection, getDocs, doc, query, orderBy, serverTimestamp, Timestamp,
 } from 'firebase/firestore';
+import { addDoc, updateDoc, deleteDoc } from '../firestore_rapido.js';
 import { getCached, peekCache, invalidateCacheByPrefix } from '../cache.js';
 import { confirmDialog, alertDialog, escHtml } from '../components/dialogs.js';
 

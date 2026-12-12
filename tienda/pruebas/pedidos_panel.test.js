@@ -348,12 +348,18 @@ describe('el aviso al celular del cliente', () => {
   // Cada vez que el local mueve el pedido, el panel le pide a la tienda que
   // mande la notificación. Va sin esperar respuesta: si la tienda no contesta,
   // el cambio de estado ya está hecho y el local sigue trabajando.
+  // Solo la función de avisos contesta: la REST de Firestore sigue sin red,
+  // así el panel escribe por el SDK falso de arriba (como en el resto).
+  const tiendaContesta = () => vi.fn(async (url) => {
+    if (String(url).includes('firestore.googleapis.com')) throw new Error('sin red hacia Firestore en las pruebas');
+    return { ok: true, status: 200, json: async () => ({}) };
+  });
   const avisos = () => fetch.mock.calls
     .filter(([url]) => String(url).endsWith('/.netlify/functions/avisar-estado'))
     .map(([url, op]) => ({ url: String(url), cuerpo: JSON.parse(op.body) }));
 
   it('al avanzar un pedido se le avisa a la tienda, con el id y nada más', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) })));
+    vi.stubGlobal('fetch', tiendaContesta());
     preparar({ tarjeta: { estado: 'nuevo' }, base: { estado: 'nuevo' } });
     await montar();
     await tocar('[data-act="avanzar"]');
@@ -363,7 +369,7 @@ describe('el aviso al celular del cliente', () => {
   });
 
   it('entregar también avisa', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) })));
+    vi.stubGlobal('fetch', tiendaContesta());
     preparar({ tarjeta: { estado: 'listo' }, base: { estado: 'listo' } });
     await montar();
     await tocar('[data-act="avanzar"]');
@@ -380,7 +386,7 @@ describe('el aviso al celular del cliente', () => {
   });
 
   it('un cambio que no se hizo no avisa', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) })));
+    vi.stubGlobal('fetch', tiendaContesta());
     preparar({ tarjeta: { estado: 'nuevo' }, base: { estado: 'cancelado' } });
     await montar();
     await tocar('[data-act="avanzar"]');

@@ -26,7 +26,8 @@
  * desfasan, lo único que pasa es que uno consulta más seguido que el otro.
  * La cuenta del precio, que sí tiene que dar igual, está en `precio_usd.js`.
  */
-import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { setDoc, getDoc } from './firestore_rapido.js';
 import { cotizacionValida } from './precio_usd.js';
 import {
   cotizacionEnMemoria, valorActual, recordarCotizacion, olvidarCotizacion,

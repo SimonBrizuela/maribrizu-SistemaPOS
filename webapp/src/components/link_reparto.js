@@ -10,7 +10,8 @@
  * del celular, así que un link reemplazado deja de mostrar pedidos enseguida, y
  * `reparto-mover` ya no acepta la clave vieja.
  */
-import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, serverTimestamp } from 'firebase/firestore';
+import { setDoc, getDoc } from '../firestore_rapido.js';
 import { confirmDialog, alertDialog } from './dialogs.js';
 import { urlDeLaTienda } from '../avisos_cliente.js';
 

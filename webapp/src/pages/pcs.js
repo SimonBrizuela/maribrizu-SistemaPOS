@@ -1,4 +1,5 @@
-import { collection, doc, onSnapshot, setDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
+import { collection, doc, onSnapshot, serverTimestamp } from 'firebase/firestore';
+import { setDoc, deleteDoc } from '../firestore_rapido.js';
 import { getSession } from '../auth.js';
 
 // ── Constantes ───────────────────────────────────────────────────────────

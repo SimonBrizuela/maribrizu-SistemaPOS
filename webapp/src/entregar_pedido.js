@@ -20,7 +20,8 @@
  *
  * Lo que entrega el repartidor lo descuentan las cajas abiertas.
  */
-import { doc, runTransaction, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, serverTimestamp } from 'firebase/firestore';
+import { runTransaction, setDoc } from './firestore_rapido.js';
 import { planDescuento } from './pedido_venta.js';
 import { reflejarSiPublicado } from './tienda_espejo.js';
 import { avisarAlCliente } from './avisos_cliente.js';

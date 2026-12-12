@@ -17,7 +17,8 @@
  * Nunca tira error hacia arriba. Perder una línea de historial no puede voltear
  * la operación que la generó: si falla, queda en consola y la edición sigue.
  */
-import { collection, addDoc, doc, query, where, orderBy, limit, getDocs, serverTimestamp } from 'firebase/firestore';
+import { collection, doc, query, where, orderBy, limit, getDocs, serverTimestamp } from 'firebase/firestore';
+import { addDoc } from './firestore_rapido.js';
 import { auth } from './auth.js';
 
 export const MOTIVOS = {

@@ -11,7 +11,8 @@
  * paso siguiente. Elegir el estado de una lista desplegable obliga a saber cual
  * viene despues; el boton ya lo sabe.
  */
-import { collection, doc, onSnapshot, query, orderBy, limit, updateDoc, runTransaction } from 'firebase/firestore';
+import { collection, doc, onSnapshot, query, orderBy, limit } from 'firebase/firestore';
+import { updateDoc, runTransaction } from '../firestore_rapido.js';
 import { marcarVisto } from '../pedidos_watcher.js';
 import { registrarEntrega } from '../entregar_pedido.js';
 import { enlaceAviso, whatsappDe } from '../avisos_pedido.js';

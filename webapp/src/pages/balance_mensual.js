@@ -12,7 +12,8 @@
 import { loadBalanceConfig, saveBalanceConfig, invalidateBalanceConfig, loadDiasMes, saveDiasMes, invalidateDiasMes, parseArDate, isVentaVarios2, saveControlConfig, leerDocFresco, actualizarConfigRest, reemplazarConfigRest } from '../config.js';
 import { BALANCE_SEED } from './balance_seed.js';
 import { getCached, putCacheValue } from '../cache.js';
-import { collection, getDocs, getDoc, query, orderBy, limit, doc, deleteField } from 'firebase/firestore';
+import { collection, getDocs, query, orderBy, limit, doc, deleteField } from 'firebase/firestore';
+import { getDoc } from '../firestore_rapido.js';
 import { cssVar } from '../theme.js';
 import { confirmDialog, alertDialog, promptDialog } from '../components/dialogs.js';
 import { refreshVencimientos, setPagosMesFromDias } from './calendario_core.js';

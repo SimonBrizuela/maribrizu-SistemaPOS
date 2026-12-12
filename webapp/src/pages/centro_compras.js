@@ -30,7 +30,8 @@
 // libro diario del Balance, así el semáforo baja y el gasto queda contabilizado
 // en un solo lugar.
 
-import { doc, updateDoc, serverTimestamp, deleteField, runTransaction } from 'firebase/firestore';
+import { doc, serverTimestamp, deleteField } from 'firebase/firestore';
+import { updateDoc, runTransaction } from '../firestore_rapido.js';
 import {
   loadBalanceConfig, loadDiasMes, saveDiasMes, loadComprasConfig, saveComprasConfig, invalidateComprasConfig,
 } from '../config.js';

@@ -15,7 +15,8 @@
  * La clave de la tienda (Places, Routes, Static) es otra y se queda en el
  * servidor: esa no puede restringirse por dominio.
  */
-import { doc, getDoc } from 'firebase/firestore';
+import { doc } from 'firebase/firestore';
+import { getDoc } from './firestore_rapido.js';
 
 let _promesa = null;
 let _fallaDeClave = null;

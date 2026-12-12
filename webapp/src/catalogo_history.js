@@ -23,8 +23,9 @@
  * `stock_movimientos`. Ver `stock_concurrencia.js`.
  */
 import {
-  doc, setDoc, updateDoc, deleteDoc, writeBatch, serverTimestamp,
+  doc, serverTimestamp,
 } from 'firebase/firestore';
+import { setDoc, updateDoc, deleteDoc, writeBatch } from './firestore_rapido.js';
 import { invalidateCacheByPrefix } from './cache.js';
 import { tocaCamposDeStock, resolverDeshacer, aplicarPlan } from './stock_concurrencia.js';
 import { escribirReleyendo } from './stock_guardar.js';

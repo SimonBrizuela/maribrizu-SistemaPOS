@@ -14,7 +14,8 @@
  * El resumen del pedido es el del último reclamo: si el cliente abrió otro
  * después, contestar el viejo no lo pisa.
  */
-import { collection, doc, onSnapshot, query, orderBy, limit, runTransaction, serverTimestamp } from 'firebase/firestore';
+import { collection, doc, onSnapshot, query, orderBy, limit, serverTimestamp } from 'firebase/firestore';
+import { runTransaction } from '../firestore_rapido.js';
 import { verFotoGrande } from '../components/dialogs.js';
 import { whatsappDe } from '../avisos_pedido.js';
 import { avisarAlCliente, urlDeLaTienda } from '../avisos_cliente.js';

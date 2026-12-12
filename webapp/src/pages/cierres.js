@@ -1,4 +1,5 @@
-import { collection, getDocs, query, orderBy, where, limit, doc, updateDoc, setDoc, getDoc, runTransaction, Timestamp, writeBatch } from 'firebase/firestore';
+import { collection, getDocs, query, orderBy, where, limit, doc, Timestamp } from 'firebase/firestore';
+import { updateDoc, setDoc, runTransaction, writeBatch, getDoc } from '../firestore_rapido.js';
 import { getCached, invalidateCache, peekCacheValue, isHydrated } from '../cache.js';
 import { onStoreChange } from '../store.js';
 import { getFechaInicioDate, getFechaInicio, isVentaVarios2, isItemVarios2, fechaDMYtoYMD, consultarRapido } from '../config.js';

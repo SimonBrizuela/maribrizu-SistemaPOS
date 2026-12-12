@@ -30,10 +30,9 @@
  * esperar a que el listener lo traiga.
  */
 import * as sdk from 'firebase/firestore';
-import { armarEscrituras, codificarValor } from './tienda_espejo.js';
+import { armarEscrituras, codificarValor, rutaDeEscritura, BASE } from './firestore_rest_formato.js';
+import { marcarEscritoPorRest } from './escritos_rest.js';
 
-const PROYECTO = 'mari-d7c71';
-const BASE = `projects/${PROYECTO}/databases/(default)/documents`;
 const REST = `https://firestore.googleapis.com/v1/${BASE}`;
 
 const ESPERA_LECTURA_MS = 10000;
@@ -65,6 +64,10 @@ export async function deleteDoc(ref) {
 
 /** Como el SDK: el id se arma en la PC (no viaja nada) y devuelve la referencia. */
 export async function addDoc(coleccion, datos) {
+  const escritura = { tipo: 'crear', datos };
+  if (!sePuedePorRest(escritura) || !(await tokenDeSesion())) {
+    return conTope(sdk.addDoc(coleccion, datos), 'el guardado');
+  }
   const ref = sdk.doc(coleccion);
   await escribir([{ tipo: 'crear', ...rutaDe(ref), datos }], () => sdk.setDoc(ref, datos));
   return ref;
@@ -142,8 +145,9 @@ export async function runTransaction(db, fn, opciones) {
     if (!tx.escrituras.every(sePuedePorRest)) { deshacer(idTx, token); return porSdk(); }
 
     try {
-      await pedir(':commit', { writes: armarEscrituras(tx.escrituras), transaction: idTx },
-        token, ESPERA_ESCRITURA_MS);
+      const writes = armarEscrituras(tx.escrituras);
+      await pedir(':commit', { writes, transaction: idTx }, token, ESPERA_ESCRITURA_MS);
+      marcarEscritos(writes);
       return resultado;
     } catch (err) {
       if (err?.code === 'aborted') { ultimoRechazo = err; continue; }
@@ -157,6 +161,67 @@ export async function runTransaction(db, fn, opciones) {
     }
   }
   throw ultimoRechazo || errorFirestore('aborted', 'Otra PC modificó lo mismo varias veces seguidas. Probá de nuevo.');
+}
+
+/* ── Lecturas ───────────────────────────────────────────────────────────── */
+// Para leer lo que se va a escribir: un `getDoc` del SDK hace la misma fila
+// que las escrituras (medido 103 s para un documento el 01-08).
+
+/** Como `getDoc` del SDK, siempre del servidor. */
+export async function getDoc(ref) {
+  const token = await tokenDeSesion();
+  if (token) {
+    try {
+      const filas = await pedir(':batchGet', { documents: [`${BASE}/${ref.path}`] }, token, ESPERA_LECTURA_MS);
+      const fila = (Array.isArray(filas) ? filas : []).find(f => f?.found || f?.missing);
+      if (fila) return new Instantanea(ref, fila.found ? decodificarCampos(fila.found.fields, ref.firestore) : undefined);
+    } catch (err) {
+      if (!(err instanceof RestNoDisponible)) throw err;
+      console.warn('[firestore] lectura por REST no respondió, se usa el SDK:', err.message);
+    }
+  }
+  return conTope(sdk.getDoc(ref), 'la lectura');
+}
+
+/**
+ * Una consulta por igualdad, con la forma de un QuerySnapshot (`docs`, `size`,
+ * `empty`, `forEach`). `donde` es `{campo: valor}`; los filtros se combinan con Y.
+ */
+export async function consultarIguales(db, coleccion, donde = {}, { ordenarPor = null, descendente = false, limite = null } = {}) {
+  const token = await tokenDeSesion();
+  if (token) {
+    const consulta = { from: [{ collectionId: coleccion }] };
+    const filtros = Object.entries(donde).map(([campo, valor]) => ({
+      fieldFilter: { field: { fieldPath: campo }, op: 'EQUAL', value: codificarValor(valor) },
+    }));
+    if (filtros.length === 1) consulta.where = filtros[0];
+    else if (filtros.length > 1) consulta.where = { compositeFilter: { op: 'AND', filters: filtros } };
+    if (ordenarPor) {
+      consulta.orderBy = [{ field: { fieldPath: ordenarPor }, direction: descendente ? 'DESCENDING' : 'ASCENDING' }];
+    }
+    if (limite) consulta.limit = limite;
+    try {
+      const filas = await pedir(':runQuery', { structuredQuery: consulta }, token, ESPERA_ESCRITURA_MS);
+      const docs = (Array.isArray(filas) ? filas : [])
+        .filter(f => f?.document?.name)
+        .map(f => {
+          const ruta = String(f.document.name).split('/documents/')[1];
+          return new Instantanea(sdk.doc(db, ruta), decodificarCampos(f.document.fields, db));
+        });
+      return comoResultado(docs);
+    } catch (err) {
+      if (!(err instanceof RestNoDisponible)) throw err;
+      console.warn('[firestore] consulta por REST no respondió, se usa el SDK:', err.message);
+    }
+  }
+  const partes = Object.entries(donde).map(([campo, valor]) => sdk.where(campo, '==', valor));
+  if (ordenarPor) partes.push(sdk.orderBy(ordenarPor, descendente ? 'desc' : 'asc'));
+  if (limite) partes.push(sdk.limit(limite));
+  return conTope(sdk.getDocs(sdk.query(sdk.collection(db, coleccion), ...partes)), 'la consulta');
+}
+
+function comoResultado(docs) {
+  return { docs, size: docs.length, empty: docs.length === 0, forEach: fn => docs.forEach(fn) };
 }
 
 /* ── Transacción por REST ──────────────────────────────────────────────── */
@@ -202,6 +267,7 @@ export class Instantanea {
     this.ref = ref;
     this.id = ref.id;
     this._datos = datos;
+    this.metadata = { fromCache: false, hasPendingWrites: false };
   }
   exists() { return this._datos !== undefined; }
   data() { return this._datos === undefined ? undefined : { ...this._datos }; }
@@ -222,7 +288,9 @@ async function escribir(escrituras, porSdk) {
     const token = await tokenDeSesion();
     if (token) {
       try {
-        await pedir(':commit', { writes: armarEscrituras(escrituras) }, token, ESPERA_ESCRITURA_MS);
+        const writes = armarEscrituras(escrituras);
+        await pedir(':commit', { writes }, token, ESPERA_ESCRITURA_MS);
+        marcarEscritos(writes);
         return;
       } catch (err) {
         if (!(err instanceof RestNoDisponible)) throw err;
@@ -314,6 +382,10 @@ async function pedir(accion, cuerpo, token, espera) {
   const error = Array.isArray(respuesta) ? respuesta[0]?.error : respuesta?.error;
   throw errorFirestore(CODIGOS[error?.status] || 'unknown',
     error?.message || `Firestore respondió ${r.status}`, error?.status);
+}
+
+function marcarEscritos(writes) {
+  for (const w of writes) marcarEscritoPorRest(rutaDeEscritura(w));
 }
 
 function deshacer(idTx, token) {

@@ -181,6 +181,32 @@ suite('firestore_rapido contra el emulador', () => {
     expect(bien).toBeGreaterThanOrEqual(12);
   }, 60000);
 
+  it('getDoc y consultarIguales leen por REST con tipos del SDK', async () => {
+    await fs.setDoc(fs.doc(db, 'cajas_prueba', 'r1'), { cash_register_id: 205, monto: 10, cuando: fs.Timestamp.fromDate(new Date('2026-12-12T15:00:00Z')) });
+    await fs.setDoc(fs.doc(db, 'cajas_prueba', 'r2'), { cash_register_id: 205, monto: 20 });
+    await fs.setDoc(fs.doc(db, 'cajas_prueba', 'r3'), { cash_register_id: 206, monto: 30 });
+    pedidosRest = 0;
+    const uno = await rapido.getDoc(fs.doc(db, 'cajas_prueba', 'r1'));
+    expect(uno.exists()).toBe(true);
+    expect(uno.data().cuando.toDate().toISOString()).toBe('2026-12-12T15:00:00.000Z');
+    expect((await rapido.getDoc(fs.doc(db, 'cajas_prueba', 'nada'))).exists()).toBe(false);
+    const q = await rapido.consultarIguales(db, 'cajas_prueba', { cash_register_id: 205 });
+    expect(q.size).toBe(2);
+    expect(q.docs.map(d => d.id).sort()).toEqual(['r1', 'r2']);
+    expect(q.docs[0].ref.path).toMatch(/^cajas_prueba\//);
+    const top = await rapido.consultarIguales(db, 'cajas_prueba', {}, { ordenarPor: 'monto', descendente: true, limite: 1 });
+    expect(top.docs[0].data().monto).toBe(30);
+    expect(pedidosRest).toBe(4);
+    restCaida = true;
+    try {
+      const porSdk = await rapido.consultarIguales(db, 'cajas_prueba', { cash_register_id: 206 });
+      expect(porSdk.size).toBe(1);
+      expect((await rapido.getDoc(fs.doc(db, 'cajas_prueba', 'r3'))).data().monto).toBe(30);
+    } finally {
+      restCaida = false;
+    }
+  });
+
   it('la ficha del producto: escribirPreguntando guarda por REST', async () => {
     const { escribirPreguntando } = await import('../../webapp/src/stock_guardar.js');
     const ref = fs.doc(db, 'catalogo', '987811');

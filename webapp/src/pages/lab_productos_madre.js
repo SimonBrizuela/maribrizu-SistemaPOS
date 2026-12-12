@@ -18,9 +18,9 @@
  */
 
 import {
-  collection, getDocs, getDoc, addDoc, setDoc, updateDoc, deleteDoc,
-  doc, query, where, orderBy, writeBatch, serverTimestamp, onSnapshot,
+  collection, getDocs, doc, query, where, orderBy, serverTimestamp, onSnapshot,
 } from 'firebase/firestore';
+import { addDoc, setDoc, updateDoc, deleteDoc, writeBatch, getDoc, consultarIguales } from '../firestore_rapido.js';
 import { getCached, invalidateCacheByPrefix } from '../cache.js';
 import { leerDocRapido, consultarRapido } from '../config.js';
 import { confirmDialog, alertDialog, promptDialog } from '../components/dialogs.js';
@@ -739,7 +739,7 @@ async function cargarConteoVariantes(db, productos) {
   for (const p of productos) {
     try {
       const snap = await getCached(`mp:count:${p._id}`, async () => {
-        const s = await getDocs(query(collection(db, COL_NODES), where('product_id', '==', p._id)));
+        const s = await consultarIguales(db, COL_NODES, { product_id: p._id });
         return s.size;
       }, { ttl: 60000, memOnly: true });
       const el = document.querySelector(`[data-cat-count="${p._id}"]`);
@@ -891,7 +891,7 @@ async function guardarCategoria(db) {
 }
 
 async function borrarCategoria(db, p) {
-  const nodesSnap = await getDocs(query(collection(db, COL_NODES), where('product_id', '==', p._id)));
+  const nodesSnap = await consultarIguales(db, COL_NODES, { product_id: p._id });
   const total = nodesSnap.size;
   const msg = total > 0
     ? `¿Eliminar <strong>"${p.nombre}"</strong> y sus <strong>${total} variante(s)</strong>?<br><br>Esta acción no se puede deshacer.`
@@ -1001,7 +1001,7 @@ async function cargarVariantes(db, productId) {
   try {
     const [nodes, descuentos] = await Promise.all([
       getCached(`mp:nodes:${productId}`, async () => {
-        const snap = await getDocs(query(collection(db, COL_NODES), where('product_id', '==', productId)));
+        const snap = await consultarIguales(db, COL_NODES, { product_id: productId });
         return snap.docs.map(d => ({ _id: d.id, ...d.data() }));
       }, { ttl: 60000, memOnly: true }),
       getCached(`mp:disc:${productId}`, () => cargarDescuentos(db, productId), { ttl: 60000, memOnly: true }),
@@ -2772,8 +2772,7 @@ async function sincronizarDescuentos(db, originales, nuevos) {
 }
 
 async function cargarDescuentos(db, productoId) {
-  const qP = query(collection(db, COL_DISC), where('product_id', '==', productoId));
-  const snap = await getDocs(qP);
+  const snap = await consultarIguales(db, COL_DISC, { product_id: productoId });
   return snap.docs.map(d => ({ _id: d.id, ...d.data() }));
 }
 

@@ -1,4 +1,5 @@
-import { collection, getDocs, query, orderBy, limit, updateDoc, doc, writeBatch, serverTimestamp } from 'firebase/firestore';
+import { collection, getDocs, query, orderBy, limit, doc, serverTimestamp } from 'firebase/firestore';
+import { updateDoc, writeBatch } from '../firestore_rapido.js';
 import { openSaleModal } from '../components/modal.js';
 import { getCached, invalidateCache } from '../cache.js';
 import { getFechaInicioDate, isVentaVarios2 } from '../config.js';

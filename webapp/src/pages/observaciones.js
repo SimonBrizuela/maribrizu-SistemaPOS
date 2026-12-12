@@ -5,9 +5,9 @@
  */
 
 import {
-  collection, addDoc, doc, updateDoc, getDocs,
-  query, orderBy, onSnapshot,
+  collection, doc, getDocs, query, orderBy, onSnapshot,
 } from 'firebase/firestore';
+import { addDoc, updateDoc } from '../firestore_rapido.js';
 
 import { getSession } from '../auth.js';
 import { confirmDialog, alertDialog, escHtml } from '../components/dialogs.js';

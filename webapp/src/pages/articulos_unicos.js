@@ -8,8 +8,9 @@
  * Edición individual: igual al lápiz del catálogo
  */
 import {
-  collection, getDocs, doc, updateDoc, deleteDoc, writeBatch, serverTimestamp, query, orderBy,
+  collection, getDocs, doc, serverTimestamp, query, orderBy,
 } from 'firebase/firestore';
+import { updateDoc, deleteDoc, writeBatch } from '../firestore_rapido.js';
 import { getCached, peekCache, invalidateCacheByPrefix } from '../cache.js';
 import { _registerCatalogoDeleted } from './catalogo.js';
 import { confirmDialog, alertDialog, escHtml } from '../components/dialogs.js';

@@ -8,8 +8,9 @@
  */
 
 import {
-  collection, query, orderBy, limit, onSnapshot, doc, updateDoc,
+  collection, query, orderBy, limit, onSnapshot, doc,
 } from 'firebase/firestore';
+import { updateDoc } from '../firestore_rapido.js';
 
 import { getSession } from '../auth.js';
 import { confirmDialog, alertDialog } from '../components/dialogs.js';
@@ -400,7 +401,8 @@ function openModal(pres) {
     btnAnular.addEventListener('click', async () => {
       if (!await confirmDialog({ title: 'Anular presupuesto', message: `¿Anular el presupuesto <b>${fmtNum(pres.numero)}</b>?<br><br><span style="color:var(--text-muted)">Esta acción no se puede deshacer.</span>`, confirmText: 'Anular', danger: true })) return;
       try {
-        const { doc: dref, updateDoc: u } = await import('firebase/firestore');
+        const { doc: dref } = await import('firebase/firestore');
+        const { updateDoc: u } = await import('../firestore_rapido.js');
         const { db } = await import('../firebase.js');
         await u(dref(db, 'presupuestos', pres.id), {
           estado: 'anulado',
@@ -418,7 +420,8 @@ function openModal(pres) {
     btnDelete.addEventListener('click', async () => {
       if (!await confirmDialog({ title: 'Eliminar presupuesto', message: `¿Eliminar el presupuesto <b>${fmtNum(pres.numero)}</b> del listado?<br><br><span style="color:var(--text-muted)">Se quita de la web y del POS. La numeración no se reutiliza.</span>`, confirmText: 'Eliminar', danger: true })) return;
       try {
-        const { doc: dref, updateDoc: u } = await import('firebase/firestore');
+        const { doc: dref } = await import('firebase/firestore');
+        const { updateDoc: u } = await import('../firestore_rapido.js');
         const { db } = await import('../firebase.js');
         await u(dref(db, 'presupuestos', pres.id), {
           deleted: true,

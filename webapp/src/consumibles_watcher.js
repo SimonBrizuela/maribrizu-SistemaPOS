@@ -22,9 +22,9 @@
  * entry en los campos legacy para compat doble-vía.
  */
 import {
-  collection, query, where, orderBy, onSnapshot,
-  doc, getDocs, runTransaction, serverTimestamp, Timestamp, setDoc
+  collection, query, where, orderBy, onSnapshot, doc, getDocs, serverTimestamp, Timestamp,
 } from 'firebase/firestore';
+import { runTransaction, setDoc } from './firestore_rapido.js';
 import { invalidateCacheByPrefix } from './cache.js';
 import { registrarMovimiento } from './stock_ledger.js';
 import { descontarDeTotal, num as numConj } from './conjunto.js';

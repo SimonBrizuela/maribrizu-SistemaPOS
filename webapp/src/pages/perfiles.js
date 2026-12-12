@@ -6,9 +6,9 @@
  */
 
 import {
-  collection, getDocs, addDoc, doc, updateDoc, deleteDoc, setDoc,
-  getDoc, query, orderBy
+  collection, getDocs, doc, query, orderBy,
 } from 'firebase/firestore';
+import { addDoc, updateDoc, deleteDoc, setDoc, getDoc } from '../firestore_rapido.js';
 import { getCached, invalidateCacheByPrefix } from '../cache.js';
 import { consultarRapido, leerDocRapido } from '../config.js';
 import { confirmDialog, alertDialog, escHtml } from '../components/dialogs.js';

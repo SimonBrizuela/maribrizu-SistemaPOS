@@ -23,9 +23,9 @@
  * motivo, para avisarle al usuario que lo ajuste a mano.
  */
 import {
-  collection, query, where, getDocs, doc, writeBatch, runTransaction,
-  serverTimestamp, increment, setDoc,
+  collection, query, where, getDocs, doc, serverTimestamp, increment,
 } from 'firebase/firestore';
+import { writeBatch, runTransaction, setDoc } from './firestore_rapido.js';
 import { getCached, invalidateCacheByPrefix } from './cache.js';
 import { registrarMovimiento } from './stock_ledger.js';
 import { unidadesBase, PC_TIENDA } from './pedido_venta.js';

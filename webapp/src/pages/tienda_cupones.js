@@ -17,8 +17,9 @@
  * sale quién lo usó y en qué productos.
  */
 import {
-  collection, doc, getDocs, query, where, setDoc, updateDoc, deleteDoc, serverTimestamp,
+  collection, doc, getDocs, query, where, serverTimestamp,
 } from 'firebase/firestore';
+import { setDoc, updateDoc, deleteDoc } from '../firestore_rapido.js';
 import { getCached, peekCacheValue } from '../cache.js';
 import { consultarRapido } from '../config.js';
 import { alertDialog, confirmDialog, escHtml } from '../components/dialogs.js';
