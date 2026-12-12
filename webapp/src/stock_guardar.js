@@ -12,7 +12,8 @@
  * Es a propósito: encolar una escritura absoluta era justamente lo que pisaba
  * ventas.
  */
-import { doc, runTransaction } from 'firebase/firestore';
+import { doc } from 'firebase/firestore';
+import { runTransaction } from './firestore_rapido.js';
 import { armarMovimiento, refMovimientoNuevo } from './stock_ledger.js';
 
 export class ProductoNoExiste extends Error {
