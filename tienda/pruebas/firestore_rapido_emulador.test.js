@@ -217,7 +217,7 @@ suite('firestore_rapido contra el emulador', () => {
       datos: { stock: 8, conjunto_colores: Array.from({ length: 120 }, (_, i) => ({ color: `COLOR ${i}`, unidades: 1, restante: 0 })) },
       movimiento: { nombre: 'CORDON 2 MM', motivo: 'edicion_manual', detalle: 'prueba' },
     }), async () => null);
-    expect(pedidosRest).toBeGreaterThanOrEqual(3);   // begin + batchGet + commit
+    expect(pedidosRest).toBe(2);   // batchGet + commit, sin beginTransaction
     expect(r.nube.stock).toBe(5);
     const d = await leer('catalogo', '987811');
     expect(d.stock).toBe(8);

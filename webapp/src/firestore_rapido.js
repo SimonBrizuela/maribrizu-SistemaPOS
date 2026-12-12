@@ -21,9 +21,9 @@
  *   · Si el servidor RECHAZA (permiso, el documento no existe), se tira el
  *     error con el mismo `code` que usa el SDK y no se reintenta.
  *
- * Las transacciones son de verdad: `beginTransaction`, las lecturas con esa
- * transacción y un `commit` que el servidor rechaza si alguien escribió en el
- * medio; en ese caso se vuelve a correr la función, como hace el SDK.
+ * Las transacciones son optimistas, igual que las del SDK web: cada lectura
+ * anota la versión del documento y el `commit` solo entra si ninguna cambió;
+ * si alguien escribió en el medio, se vuelve a correr la función.
  *
  * Ojo: lo escrito por REST no pasa por el cache local del SDK. Las pantallas
  * que muestran lo guardado lo tienen que poner en su memoria (como ya hacen) o
@@ -110,6 +110,14 @@ export function writeBatch(db) {
  * `fn(tx)` puede correr más de una vez (si otra PC escribe en el medio), así
  * que no tiene que tocar la pantalla ni preguntar nada adentro: igual que con
  * el SDK.
+ *
+ * Optimista, como la hace el SDK web por dentro: las lecturas anotan la
+ * versión (`updateTime`) de cada documento, y el commit lleva esa versión como
+ * condición en cada escritura (y un `verify` para lo leído que no se escribe).
+ * Si otro escribió en el medio, el servidor rechaza el commit entero con
+ * FAILED_PRECONDITION y se vuelve a correr `fn`. No se usa `beginTransaction`:
+ * en producción las reglas no lo dejan con la sesión de una persona (403,
+ * medido el 12-12), solo con credenciales de servidor.
  */
 export async function runTransaction(db, fn, opciones) {
   const porSdk = () => conTope(sdk.runTransaction(db, fn, opciones), 'la transacción');
@@ -118,39 +126,30 @@ export async function runTransaction(db, fn, opciones) {
 
   let ultimoRechazo = null;
   for (let vuelta = 0; vuelta < VUELTAS_TRANSACCION; vuelta++) {
-    let idTx;
-    try {
-      const r = await pedir(':beginTransaction', { options: { readWrite: {} } }, token, ESPERA_LECTURA_MS);
-      idTx = r.transaction;
-    } catch (err) {
-      if (err instanceof RestNoDisponible) return porSdk();
-      throw err;
-    }
-
-    const tx = new TransaccionRest(db, idTx, token);
+    const tx = new TransaccionRest(db, token);
     let resultado;
     try {
       resultado = await fn(tx);
     } catch (err) {
-      deshacer(idTx, token);
       // Una lectura que no respondió: todavía no se escribió nada, el SDK
       // puede hacerla entera.
       if (err instanceof RestNoDisponible) return porSdk();
-      // Otra transacción tenía el documento tomado: otra vuelta.
-      if (err?.code === 'aborted') { ultimoRechazo = err; continue; }
       throw err;
     }
 
-    if (!tx.escrituras.length) { deshacer(idTx, token); return resultado; }
-    if (!tx.escrituras.every(sePuedePorRest)) { deshacer(idTx, token); return porSdk(); }
+    if (!tx.escrituras.length) return resultado;
+    if (!tx.escrituras.every(sePuedePorRest)) return porSdk();
 
     try {
-      const writes = armarEscrituras(tx.escrituras);
-      await pedir(':commit', { writes, transaction: idTx }, token, ESPERA_ESCRITURA_MS);
+      const writes = conVersiones(armarEscrituras(tx.escrituras), tx.versiones);
+      await pedir(':commit', { writes }, token, ESPERA_ESCRITURA_MS);
       marcarEscritos(writes);
       return resultado;
     } catch (err) {
-      if (err?.code === 'aborted') { ultimoRechazo = err; continue; }
+      if (err?.code === 'failed-precondition' || err?.code === 'aborted') {
+        ultimoRechazo = err;
+        continue;
+      }
       // El commit salió y no volvió respuesta: no se sabe si se guardó.
       // Repetirlo por el SDK podría aplicar dos veces lo mismo.
       if (err instanceof RestNoDisponible) {
@@ -160,7 +159,33 @@ export async function runTransaction(db, fn, opciones) {
       throw err;
     }
   }
-  throw ultimoRechazo || errorFirestore('aborted', 'Otra PC modificó lo mismo varias veces seguidas. Probá de nuevo.');
+  throw errorFirestore(ultimoRechazo?.code || 'aborted',
+    'Otra PC modificó lo mismo varias veces seguidas mientras se guardaba. Probá de nuevo.');
+}
+
+/**
+ * Cada escritura sobre un documento leído en la transacción lleva su versión:
+ * `updateTime` si existía, `exists: false` si no. Lo leído y no escrito va como
+ * `verify`, que no cambia nada pero hace fallar el commit si se movió. Puro,
+ * para probar.
+ *
+ * @param {object[]} writes      lo que arma `armarEscrituras`
+ * @param {Map<string, string|null>} versiones  'col/id' → updateTime (null = no existía)
+ */
+export function conVersiones(writes, versiones) {
+  const escritos = new Set();
+  const salida = writes.map(w => {
+    const ruta = rutaDeEscritura(w);
+    escritos.add(ruta);
+    if (!versiones.has(ruta)) return w;
+    const v = versiones.get(ruta);
+    return { ...w, currentDocument: v ? { updateTime: v } : { exists: false } };
+  });
+  for (const [ruta, v] of versiones) {
+    if (escritos.has(ruta)) continue;
+    salida.push({ verify: `${BASE}/${ruta}`, currentDocument: v ? { updateTime: v } : { exists: false } });
+  }
+  return salida;
 }
 
 /* ── Lecturas ───────────────────────────────────────────────────────────── */
@@ -227,19 +252,21 @@ function comoResultado(docs) {
 /* ── Transacción por REST ──────────────────────────────────────────────── */
 
 class TransaccionRest {
-  constructor(db, idTx, token) {
+  constructor(db, token) {
     this._db = db;
-    this._idTx = idTx;
     this._token = token;
     this.escrituras = [];
+    this.versiones = new Map();
   }
 
   async get(ref) {
-    const nombre = `${BASE}/${ref.path}`;
-    const filas = await pedir(':batchGet', { documents: [nombre], transaction: this._idTx },
+    const filas = await pedir(':batchGet', { documents: [`${BASE}/${ref.path}`] },
       this._token, ESPERA_LECTURA_MS);
     const fila = (Array.isArray(filas) ? filas : []).find(f => f?.found || f?.missing);
-    const datos = fila?.found ? decodificarCampos(fila.found.fields, this._db) : undefined;
+    if (!fila) throw new RestNoDisponible('la lectura volvió vacía');
+    // La primera versión leída es la que vale, como en el SDK.
+    if (!this.versiones.has(ref.path)) this.versiones.set(ref.path, fila.found ? fila.found.updateTime : null);
+    const datos = fila.found ? decodificarCampos(fila.found.fields, this._db) : undefined;
     return new Instantanea(ref, datos);
   }
 
@@ -388,9 +415,6 @@ function marcarEscritos(writes) {
   for (const w of writes) marcarEscritoPorRest(rutaDeEscritura(w));
 }
 
-function deshacer(idTx, token) {
-  pedir(':rollback', { transaction: idTx }, token, ESPERA_LECTURA_MS).catch(() => {});
-}
 
 const CODIGOS = {
   NOT_FOUND: 'not-found',
