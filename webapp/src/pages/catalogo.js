@@ -1,8 +1,7 @@
 ﻿import {
-  collection, getDocs, doc, setDoc, updateDoc, getDoc, getDocFromCache,
-  query, orderBy, writeBatch, deleteDoc, limit, serverTimestamp,
-  onSnapshot
+  collection, getDocs, doc, getDocFromCache, query, orderBy, limit, serverTimestamp, onSnapshot,
 } from 'firebase/firestore';
+import { setDoc, updateDoc, writeBatch, deleteDoc, getDoc } from '../firestore_rapido.js';
 import { getCached, invalidateCache, invalidateCacheByPrefix, peekCacheValue } from '../cache.js';
 import { ensureCollections, onStoreChange } from '../store.js';
 import { initCatalogoHistory, fieldLabel } from '../catalogo_history.js';
@@ -2919,7 +2918,13 @@ export async function renderCatalogo(container, db) {
   // doc_id). En modo crear: el header cambia, el botón dice "Crear producto",
   // hay botón "Generar" al lado del código, y el save hace setDoc en vez de
   // updateDoc + push al array local.
-  function abrirEditorCompleto(prod) {
+  /**
+   * @param {object} prod
+   * @param {{borrador?: object|null}} [opciones]  `borrador`: lo que quedó sin
+   *        guardar (ver _guardarBorrador). La ficha arranca con esos datos y
+   *        mide el stock contra cómo estaba cuando se cargó, no contra hoy.
+   */
+  function abrirEditorCompleto(prod, { borrador = null } = {}) {
     prod = prod || {};
     const esNuevo = !prod.doc_id;
     // Desde el 09-10-2026 el 15% de venta suelta se suma como puntos sobre el
@@ -5212,6 +5217,7 @@ export async function renderCatalogo(container, db) {
       overlay.remove();
       if (_editorActivo && _editorActivo.overlay === overlay) _editorActivo = null;
     };
+    _avisoDeBorrador(overlay, prod, esNuevo, borrador, cerrar);
     // Registrar el editor abierto (solo edición de producto existente) para que
     // un undo/redo que toque este producto lo recargue con los valores nuevos.
     if (!esNuevo && prod.doc_id) {
@@ -5312,10 +5318,13 @@ export async function renderCatalogo(container, db) {
         conjunto_restante: cRraw === '' ? null : (parseFloat(cRraw) || 0),
       };
     }
-    const _stockInicial = esNuevo ? null : _stockDelForm();
+    // Con un borrador recuperado, las dos cosas son las de cuando se cargó:
+    // la ficha queda como si hubiera estado abierta todo ese tiempo, y si en el
+    // medio se vendió algo se pregunta igual que siempre.
+    const _stockInicial = esNuevo ? null : (borrador ? borrador.inicial : _stockDelForm());
     // Y el producto como estaba al abrir: contra esto se mide si la nube se
     // movió. Copia, porque otras pantallas a veces modifican el objeto en memoria.
-    const _stockVisto = esNuevo ? null : _copiaStock(prod);
+    const _stockVisto = esNuevo ? null : (borrador ? borrador.visto : _copiaStock(prod));
 
     overlay.querySelector('#ed_guardar').addEventListener('click', async () => {
       const btn = overlay.querySelector('#ed_guardar');
@@ -5609,6 +5618,11 @@ export async function renderCatalogo(container, db) {
       // Lo que quedó en el formulario, en la misma forma que `_stockInicial`.
       const _stockEscrito = { stock: nuevoStock, ...conjuntoFields };
 
+      // Antes de ir a la nube, una copia en esta PC: si el guardado se cuelga
+      // o falla y se cierra la pestaña, al volver a abrir el producto se ofrece
+      // recuperarlo (el 12-12 se perdieron así las variedades de un cordón).
+      _guardarBorrador(esNuevo ? null : prod.doc_id, update, _stockInicial, _stockVisto);
+
       try {
         let docIdFinal;
         let idNumFinal;
@@ -5729,6 +5743,7 @@ export async function renderCatalogo(container, db) {
           nubeAntes = r.nube;
         }
 
+        _borrarBorrador(esNuevo ? null : prod.doc_id);
         invalidateCacheByPrefix('catalogo');
         _touchCatalogoMeta(db).catch(() => {});
 
@@ -5812,11 +5827,97 @@ export async function renderCatalogo(container, db) {
         window.scrollTo({ top: _scrollPrev });
 
       } catch(e) {
-        alertDialog({ title: 'Error', message: (esNuevo ? 'No se pudo crear: ' : 'No se pudo guardar: ') + _escHtml(e.message), type: 'error' });
+        alertDialog({
+          title: 'Error',
+          message: (esNuevo ? 'No se pudo crear: ' : 'No se pudo guardar: ') + _escHtml(e.message)
+            + '<br/><br/>Lo que cargaste no se perdió: podés volver a tocar <b>Guardar</b>. '
+            + 'Si cerrás la ficha, queda guardado en esta compu y al abrir el producto de nuevo te ofrece recuperarlo.',
+          type: 'error',
+        });
         btn.disabled = false;
         btn.innerHTML = _btnLabel;
       }
     });
+  }
+
+  // ── Borrador de la ficha ────────────────────────────────────────────────
+  // Lo que se mandó a guardar queda en esta PC hasta que la nube confirma.
+  // Junto con los datos van el stock "al abrir" y el "visto", así un borrador
+  // recuperado días después se guarda con las mismas cuentas que la ficha
+  // original (la diferencia que cargó la persona, no un número pisado).
+  const _BORRADOR_PREFIJO = 'cat:borrador:';
+  const _BORRADOR_VIDA_MS = 14 * 24 * 60 * 60 * 1000;
+
+  function _claveBorrador(docId) { return _BORRADOR_PREFIJO + (docId || 'nuevo'); }
+
+  function _guardarBorrador(docId, datos, inicial, visto) {
+    try {
+      const limpio = { ...datos };
+      delete limpio.ultima_actualizacion;   // serverTimestamp(): no se guarda en texto
+      localStorage.setItem(_claveBorrador(docId), JSON.stringify({
+        guardadoEn: Date.now(), datos: limpio, inicial, visto,
+      }));
+    } catch (e) {
+      console.warn('[catalogo] no se pudo guardar el borrador de la ficha:', e?.message || e);
+    }
+  }
+
+  function _borrarBorrador(docId) {
+    try { localStorage.removeItem(_claveBorrador(docId)); } catch (_) {}
+  }
+
+  function _leerBorrador(docId) {
+    let b = null;
+    try { b = JSON.parse(localStorage.getItem(_claveBorrador(docId)) || 'null'); } catch (_) { b = null; }
+    if (!b || !b.datos || !Number.isFinite(b.guardadoEn)) return null;
+    if (Date.now() - b.guardadoEn > _BORRADOR_VIDA_MS) { _borrarBorrador(docId); return null; }
+    return b;
+  }
+
+  // Franja arriba de la ficha: hay un borrador para recuperar, o se está
+  // mirando uno recuperado.
+  function _avisoDeBorrador(overlay, prod, esNuevo, recuperado, cerrar) {
+    const docId = esNuevo ? null : prod.doc_id;
+    const pendiente = recuperado ? null : _leerBorrador(docId);
+    if (!recuperado && !pendiente) return;
+    const cuerpo = overlay.querySelector('#ed_nombre')?.closest('div')?.parentElement;
+    if (!cuerpo) return;
+
+    const b = recuperado || pendiente;
+    const cuando = new Date(b.guardadoEn);
+    const fecha = cuando.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' });
+    const hora = cuando.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false });
+    const nVar = Array.isArray(b.datos.conjunto_colores) ? b.datos.conjunto_colores.length : 0;
+    const detalle = nVar ? ` (${nVar} ${nVar === 1 ? 'variedad' : 'variedades'})` : '';
+
+    const franja = document.createElement('div');
+    franja.style.cssText = 'display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 14px;border-radius:10px;border:1.5px solid #f59e0b;background:#fffbeb;color:#78350f;font-size:13px;line-height:1.45';
+    if (recuperado) {
+      franja.innerHTML = `<span class="material-icons" style="font-size:20px;color:#d97706">restore</span>
+        <div style="flex:1;min-width:220px">Estos son los datos que quedaron sin guardar el ${fecha} a las ${hora}${detalle}. Revisalos y tocá <b>Guardar cambios</b>.</div>`;
+    } else {
+      franja.innerHTML = `<span class="material-icons" style="font-size:20px;color:#d97706">history</span>
+        <div style="flex:1;min-width:220px"><b>Quedó una carga sin guardar</b> del ${fecha} a las ${hora}${detalle}.</div>
+        <button type="button" data-borrador="recuperar" style="padding:7px 14px;border:none;border-radius:8px;background:#d97706;color:#fff;font-weight:700;font-size:12.5px;cursor:pointer;font-family:inherit">Recuperar</button>
+        <button type="button" data-borrador="descartar" style="padding:7px 12px;border:1.5px solid #f59e0b;border-radius:8px;background:transparent;color:#92400e;font-weight:700;font-size:12.5px;cursor:pointer;font-family:inherit">Descartar</button>`;
+      franja.querySelector('[data-borrador="recuperar"]').addEventListener('click', () => {
+        cerrar();
+        const base = esNuevo ? {} : (allProductos.find(x => x.doc_id === prod.doc_id) || prod);
+        abrirEditorCompleto({ ...base, ...pendiente.datos, ...(esNuevo ? {} : { doc_id: base.doc_id }) }, { borrador: pendiente });
+      });
+      const btnDescartar = franja.querySelector('[data-borrador="descartar"]');
+      btnDescartar.addEventListener('click', () => {
+        // Dos toques: descartar es perderlo para siempre.
+        if (btnDescartar.dataset.seguro !== '1') {
+          btnDescartar.dataset.seguro = '1';
+          btnDescartar.textContent = '¿Seguro? Tocá de nuevo';
+          return;
+        }
+        _borrarBorrador(docId);
+        franja.remove();
+      });
+    }
+    cuerpo.prepend(franja);
   }
 
   function _setupPrecioUnitTooltip() {

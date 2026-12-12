@@ -443,6 +443,124 @@ describe('la ficha del producto', () => {
   });
 });
 
+describe('el borrador de la ficha', () => {
+  // El 12-12 la ficha de un cordón quedó 20 minutos en "Guardando..." y se
+  // perdieron las variedades cargadas. Ahora lo que se manda a guardar queda
+  // en la PC hasta que la nube confirma.
+  async function abrirFicha(nombre) {
+    filaDe(nombre).querySelector('.btn-editar').click();
+    for (let i = 0; i < 50 && !document.getElementById('ed_guardar'); i++) await esperar();
+    return document.getElementById('ed_nombre');
+  }
+  const franja = () => [...document.querySelectorAll('[data-borrador]')];
+  const cerrarDialogos = () => document.querySelectorAll('.app-dialog-overlay').forEach(o => o.remove());
+
+  // La nube rechaza el guardado (como un permiso vencido).
+  function nubeQueRechaza() {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: false, status: 403,
+      json: async () => ({ error: { status: 'PERMISSION_DENIED', message: 'Missing or insufficient permissions.' } }),
+    })));
+  }
+
+  it('si el guardado falla, lo cargado queda y se recupera al reabrir', async () => {
+    await abrirCatalogo();
+    await abrirFicha('RESMA PAMPA');
+    tipear(document.getElementById('ed_precio'), '19500');
+    nubeQueRechaza();
+    document.getElementById('ed_guardar').click();
+    for (let i = 0; i < 60 && !document.querySelector('.app-dialog-overlay'); i++) await esperar();
+
+    // Avisó, la ficha sigue abierta con lo tipeado y no se escribió nada.
+    expect(document.querySelector('.app-dialog-overlay').textContent).toContain('no se perdió');
+    expect(document.getElementById('ed_precio').value).toBe('19500');
+    expect(enColeccion('catalogo')).toHaveLength(0);
+    expect(JSON.parse(localStorage.getItem('cat:borrador:p3')).datos.precio_venta).toBe(19500);
+
+    // Se cierra todo, se vuelve a abrir el producto: ofrece recuperarlo.
+    cerrarDialogos();
+    document.getElementById('cerrarEditor').click();
+    await esperar();
+    await abrirFicha('RESMA PAMPA');
+    expect(document.getElementById('ed_precio').value).toBe('18000');
+    expect(franja().map(b => b.dataset.borrador)).toEqual(['recuperar', 'descartar']);
+
+    franja()[0].click();
+    for (let i = 0; i < 10; i++) await esperar();
+    expect(document.getElementById('ed_precio').value).toBe('19500');
+    expect(document.body.textContent).toContain('quedaron sin guardar');
+
+    // Con la nube de vuelta, se guarda y el borrador desaparece.
+    vi.unstubAllGlobals();
+    document.getElementById('ed_guardar').click();
+    for (let i = 0; i < 60 && document.getElementById('ed_nombre'); i++) await esperar();
+    expect(enColeccion('catalogo').at(-1).datos.precio_venta).toBe(19500);
+    expect(localStorage.getItem('cat:borrador:p3')).toBeNull();
+  });
+
+  it('un guardado que sale bien no deja borrador', async () => {
+    await abrirCatalogo();
+    await abrirFicha('LAPIZ FABER');
+    tipear(document.getElementById('ed_precio'), '950');
+    document.getElementById('ed_guardar').click();
+    for (let i = 0; i < 60 && document.getElementById('ed_nombre'); i++) await esperar();
+    expect(enColeccion('catalogo').at(-1).datos.precio_venta).toBe(950);
+    expect(localStorage.getItem('cat:borrador:p2')).toBeNull();
+    await abrirFicha('LAPIZ FABER');
+    expect(franja()).toHaveLength(0);
+  });
+
+  it('las variedades de un borrador vuelven todas', async () => {
+    datos.porColeccion.catalogo.push({
+      __id: 'p6', doc_id: 'p6', id: 6, nombre: 'CORDON 2 MM COLA DE RATA', codigo: '987811',
+      rubro: 'MERCERIA', precio_venta: 1200, costo: 600, stock: 3, estado: 'activo',
+      es_conjunto: true, conjunto_tipo: 'rollo', conjunto_unidad_medida: 'metros', conjunto_contenido: 1,
+      conjunto_unidades: 3, conjunto_restante: 0, conjunto_total: 3,
+      conjunto_colores: [{ color: 'ROJO', unidades: 3, restante: 0 }],
+    });
+    const colores = ['ROJO', 'AZUL', 'VERDE', 'NEGRO', 'BLANCO'].map(color => ({ color, unidades: 2, restante: 0 }));
+    localStorage.setItem('cat:borrador:p6', JSON.stringify({
+      guardadoEn: Date.now() - 60_000,
+      datos: { nombre: 'CORDON 2 MM COLA DE RATA', es_conjunto: true, conjunto_colores: colores },
+      inicial: { es_conjunto: true, conjunto_contenido: 1, conjunto_colores: [{ color: 'ROJO', unidades: 3, restante: 0 }] },
+      visto: { es_conjunto: true, stock: 3, conjunto_colores: [{ color: 'ROJO', unidades: 3, restante: 0 }] },
+    }));
+    await abrirCatalogo();
+    await abrirFicha('CORDON 2 MM');
+    expect(document.querySelectorAll('[data-color-row]')).toHaveLength(1);
+    expect(document.body.textContent).toContain('5 variedades');
+    franja()[0].click();
+    for (let i = 0; i < 10; i++) await esperar();
+    const filasVar = [...document.querySelectorAll('[data-color-row] .ed_color_nombre')].map(i => i.value);
+    expect(filasVar).toEqual(['ROJO', 'AZUL', 'VERDE', 'NEGRO', 'BLANCO']);
+  });
+
+  it('descartar pide dos toques y borra el borrador', async () => {
+    localStorage.setItem('cat:borrador:p1', JSON.stringify({
+      guardadoEn: Date.now(), datos: { precio_venta: 4000 }, inicial: { es_conjunto: false, stock: 12 }, visto: { stock: 12 },
+    }));
+    await abrirCatalogo();
+    await abrirFicha('CUADERNO RIVADAVIA');
+    const descartar = franja()[1];
+    descartar.click();
+    expect(localStorage.getItem('cat:borrador:p1')).not.toBeNull();
+    expect(descartar.textContent).toContain('Seguro');
+    descartar.click();
+    expect(localStorage.getItem('cat:borrador:p1')).toBeNull();
+    expect(franja()).toHaveLength(0);
+  });
+
+  it('uno de más de dos semanas ya no se ofrece', async () => {
+    localStorage.setItem('cat:borrador:p1', JSON.stringify({
+      guardadoEn: Date.now() - 15 * 24 * 3600_000, datos: { precio_venta: 4000 }, inicial: null, visto: null,
+    }));
+    await abrirCatalogo();
+    await abrirFicha('CUADERNO RIVADAVIA');
+    expect(franja()).toHaveLength(0);
+    expect(localStorage.getItem('cat:borrador:p1')).toBeNull();
+  });
+});
+
 describe('lo que se ve de un vistazo', () => {
   it('el producto bajo mínimo se marca en color', async () => {
     // RESMA PAMPA: 3 en stock con mínimo 5.
