@@ -917,6 +917,10 @@ export async function renderCatalogo(container, db) {
   let filtrados = [];
   let currentPage = 1;
   const PER_PAGE = 50;
+  // Un solo comparador para ordenar por nombre. `localeCompare` con idioma y
+  // opciones arma uno nuevo en cada comparación: con ~8.000 productos el orden
+  // tardaba 0,7 s en una PC rápida y 2 s en una notebook, en cada letra o tecla.
+  const _ordenNombre = new Intl.Collator('es', { sensitivity: 'base', numeric: true });
 
   // ── Productos que se compran en dólares ──────────────────────────────────
   //
@@ -1900,7 +1904,7 @@ export async function renderCatalogo(container, db) {
         <div class="filter-bar" style="flex-wrap:wrap;gap:8px">
           <div style="position:relative;flex:2;min-width:280px;display:flex;align-items:center">
             <span class="material-icons" style="position:absolute;left:12px;font-size:24px;color:var(--text-muted);pointer-events:none">search</span>
-            <input type="text" id="buscar" placeholder="Buscar por nombre, código o barra..." style="width:100%;padding:10px 14px 10px 44px;font-size:14px;box-sizing:border-box" />
+            <input type="text" id="buscar" autocomplete="off" placeholder="Buscar por nombre, código o barra..." style="width:100%;padding:10px 14px 10px 44px;font-size:14px;box-sizing:border-box" />
           </div>
           <select id="filtroCat"><option value="">Todas las categorías</option>${cats.map(c=>`<option value="${c}">${c}</option>`).join('')}</select>
           <select id="filtroProv"><option value="">Todos los proveedores</option>${provs.map(p=>`<option value="${p}">${p}</option>`).join('')}</select>
@@ -2121,9 +2125,7 @@ export async function renderCatalogo(container, db) {
     });
 
     // Orden estable: alfabético por nombre (case-insensitive, ignora acentos)
-    filtrados.sort((a, b) =>
-      (a.nombre || '').localeCompare(b.nombre || '', 'es', { sensitivity: 'base', numeric: true })
-    );
+    filtrados.sort((a, b) => _ordenNombre.compare(a.nombre || '', b.nombre || ''));
 
     renderTabla();
   }
