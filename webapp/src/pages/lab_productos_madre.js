@@ -21,6 +21,9 @@ import {
   collection, getDocs, doc, query, where, orderBy, serverTimestamp, onSnapshot,
 } from 'firebase/firestore';
 import { addDoc, setDoc, updateDoc, deleteDoc, writeBatch, getDoc, consultarIguales } from '../firestore_rapido.js';
+
+// La ventana de stock abierta, para repintarla después de guardar (ver abajo).
+let _repintarStockAbierto = null;
 import { getCached, invalidateCacheByPrefix } from '../cache.js';
 import { leerDocRapido, consultarRapido } from '../config.js';
 import { confirmDialog, alertDialog, promptDialog } from '../components/dialogs.js';
@@ -2877,6 +2880,18 @@ async function abrirModalStock(db, producto) {
   let stockSnapshot = new Map();
 
   const qNodes = query(collection(db, COL_NODES), where('product_id', '==', producto._id));
+  // Lo guardado va por REST y el listener lo trae un momento después: después
+  // de cada guardado se relee por REST y se repinta ya.
+  _repintarStockAbierto = async () => {
+    try {
+      const snap = await consultarIguales(db, COL_NODES, { product_id: producto._id });
+      const nodos = snap.docs.map(d => ({ _id: d.id, ...d.data() }));
+      rebuildSnapshot(nodos);
+      pintarStock(nodos);
+    } catch (e) {
+      console.warn('[productos madre] no se pudo releer el stock; lo trae el listener:', e?.message || e);
+    }
+  };
   const unsubscribe = onSnapshot(qNodes, snap => {
     const nodosCache = snap.docs.map(d => ({ _id: d.id, ...d.data() }));
     rebuildSnapshot(nodosCache);
@@ -3016,6 +3031,7 @@ async function abrirModalStock(db, producto) {
 
   const cleanup = () => {
     unsubscribe();
+    _repintarStockAbierto = null;
     overlay.remove();
     document.removeEventListener('keydown', onKey);
   };
@@ -3065,6 +3081,7 @@ async function guardarPresStock(db, producto, nodeId, presId, usuario, snapshot)
     };
     presentaciones[idx] = presActualizada;
     await updateDoc(ref, { presentaciones, actualizado: serverTimestamp() });
+    _repintarStockAbierto?.();
 
     const deltaStock   = (Number(presActualizada.stock)         || 0) - (Number(prev.stock)         || 0);
     const deltaSueltos = (Number(presActualizada.stock_sueltos) || 0) - (Number(prev.stock_sueltos) || 0);
@@ -3113,6 +3130,7 @@ async function quitarPresStock(db, producto, nodeId, presId) {
     const presentaciones = (nodo.presentaciones || []).filter(pp => (pp.id || '') !== presId);
     await updateDoc(ref, { presentaciones, actualizado: serverTimestamp() });
     invalidateCacheByPrefix('mp:');
+    _repintarStockAbierto?.();
   } catch (err) {
     await alertDialog({ title: 'Error al eliminar', message: err.message, type: 'error' });
   }
@@ -3161,6 +3179,7 @@ async function agregarPresStock(db, producto, nodeId) {
     const presentaciones = [...(nodo.presentaciones || []), nueva];
     await updateDoc(ref, { presentaciones, actualizado: serverTimestamp() });
     invalidateCacheByPrefix('mp:');
+    _repintarStockAbierto?.();
   } catch (err) {
     await alertDialog({ title: 'Error al agregar', message: err.message, type: 'error' });
   }

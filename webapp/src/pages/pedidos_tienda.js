@@ -12,7 +12,7 @@
  * viene despues; el boton ya lo sabe.
  */
 import { collection, doc, onSnapshot, query, orderBy, limit } from 'firebase/firestore';
-import { updateDoc, runTransaction } from '../firestore_rapido.js';
+import { updateDoc, runTransaction, getDoc } from '../firestore_rapido.js';
 import { marcarVisto } from '../pedidos_watcher.js';
 import { registrarEntrega } from '../entregar_pedido.js';
 import { enlaceAviso, whatsappDe } from '../avisos_pedido.js';
@@ -309,6 +309,7 @@ function cuando(marca) {
 async function marcarImpreso(id) {
   try {
     await updateDoc(doc(_db, 'tienda_pedidos', id), { impreso: true });
+    cambiarEnPantalla(id, { impreso: true });
   } catch (e) {
     console.warn('[pedidos] no se pudo anotar la impresión:', e);
   }
@@ -317,6 +318,7 @@ async function marcarImpreso(id) {
 async function marcarAvisado(id, estado) {
   try {
     await updateDoc(doc(_db, 'tienda_pedidos', id), { avisado: estado });
+    cambiarEnPantalla(id, { avisado: estado });
   } catch (e) {
     console.warn('[pedidos] no se pudo anotar el aviso:', e);
   }
@@ -347,6 +349,25 @@ export function motivoParaNoMover(pedido, estado) {
  * snapshot. Se usa después de un rechazo: lo que se tocó era una tarjeta
  * vieja, y dejarla como estaba invita a tocarla de nuevo.
  */
+/**
+ * Lo guardado va por REST (firestore_rapido) y el listener lo trae un momento
+ * después: la tarjeta se pone al día ya, con lo que se escribió.
+ */
+function cambiarEnPantalla(id, cambios) {
+  const p = _pedidos.find(x => x.id === id);
+  if (p) refrescarPedido(id, { ...p, ...cambios });
+}
+
+/** Relee el pedido del servidor y lo pinta (después de una transacción). */
+async function releerPedido(id) {
+  try {
+    const snap = await getDoc(doc(_db, 'tienda_pedidos', id));
+    if (snap.exists()) refrescarPedido(id, snap.data());
+  } catch (e) {
+    console.warn('[pedidos] no se pudo releer el pedido; lo trae el listener:', e);
+  }
+}
+
 function refrescarPedido(id, datos) {
   const i = _pedidos.findIndex(p => p.id === id);
   if (i === -1) return;
@@ -386,6 +407,7 @@ async function cambiarEstado(id, estado) {
   }
   // La notificación al celular del cliente, sin esperarla.
   avisarAlCliente(id);
+  await releerPedido(id);
   return true;
 }
 
@@ -414,6 +436,7 @@ async function entregarPedido(id) {
     alert('Pedido entregado, pero ' + resultado.saltados.length + ' renglón(es) no se descontaron del stock: '
       + resultado.saltados.map(s => s.motivo).join(' · '));
   }
+  await releerPedido(id);
   return true;
 }
 

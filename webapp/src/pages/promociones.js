@@ -384,14 +384,24 @@ export async function renderPromociones(container, db) {
       openModal(promo);
     } else if (action === 'toggle') {
       const newActivo = promo.activo === false ? true : false;
-      await updateDoc(doc(db, 'promociones', id), { activo: newActivo });
+      try {
+        await updateDoc(doc(db, 'promociones', id), { activo: newActivo });
+      } catch (err) {
+        alertDialog({ title: 'Error', message: 'No se pudo cambiar la promoción: ' + escHtml(err.message), type: 'error' });
+        return;
+      }
       invalidateCacheByPrefix('promociones');
       invalidateCacheByPrefix('promos:');
       promo.activo = newActivo;
       renderGrid();
     } else if (action === 'delete') {
       if (!await confirmDialog({ title: 'Eliminar promoción', message: `¿Eliminar la promoción <b>"${escHtml(promo.nombre)}"</b>?<br><span style="color:var(--text-muted)">Esta acción no se puede deshacer.</span>`, confirmText: 'Eliminar', danger: true })) return;
-      await deleteDoc(doc(db, 'promociones', id));
+      try {
+        await deleteDoc(doc(db, 'promociones', id));
+      } catch (err) {
+        alertDialog({ title: 'Error', message: 'No se pudo eliminar la promoción: ' + escHtml(err.message), type: 'error' });
+        return;
+      }
       invalidateCacheByPrefix('promociones');
       invalidateCacheByPrefix('promos:');
       promociones = promociones.filter(p => p._id !== id);

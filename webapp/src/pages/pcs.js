@@ -302,20 +302,24 @@ export async function renderPcs(container, db) {
     let errCount = 0;
     for (const pcId of onlinePcs) {
       try {
-        await setDoc(doc(db, 'pc_commands', pcId), {
+        const orden = {
           command:     'reconcile_orphans',
           issued_at:   issuedAt,
           issued_by:   issuedBy,
           status:      'pending',
           result:      null,
           finished_at: null,
-        });
+        };
+        await setDoc(doc(db, 'pc_commands', pcId), orden);
+        // Va por REST: el listener lo trae después; el banner sale ya.
+        _cmds[pcId] = orden;
         okCount++;
       } catch (e) {
         console.error(`Enviando reconcile a ${pcId}:`, e);
         errCount++;
       }
     }
+    render();
     if (errCount === 0) {
       showAlert({ title: 'Comando enviado', message: `Comando enviado a ${okCount} PC${okCount > 1 ? 's' : ''}. Mirá los banners en cada card para ver el progreso.`, icon: 'check_circle' });
     } else {
@@ -357,6 +361,8 @@ export async function renderPcs(container, db) {
       };
       if (param) payload.param = param;
       await setDoc(doc(db, 'pc_commands', pcId), payload);
+      _cmds[pcId] = payload;
+      render();
     } catch (e) {
       showAlert({ title: 'Error', message: `No se pudo enviar el comando: ${e.message}`, icon: 'error_outline', danger: true });
     }
@@ -377,6 +383,8 @@ export async function renderPcs(container, db) {
       // "ya hay comando en curso" se libere. El POS no aborta el worker
       // a mitad de camino, pero al terminar no tendrá doc para actualizar.
       await deleteDoc(doc(db, 'pc_commands', pcId));
+      delete _cmds[pcId];
+      render();
     } catch (e) {
       showAlert({ title: 'Error', message: `No se pudo cancelar: ${e.message}`, icon: 'error_outline', danger: true });
     }
@@ -394,6 +402,9 @@ export async function renderPcs(container, db) {
     try {
       await deleteDoc(doc(db, 'pcs', pcId));
       await deleteDoc(doc(db, 'pc_commands', pcId)).catch(() => {});
+      delete _pcs[pcId];
+      delete _cmds[pcId];
+      render();
     } catch (e) {
       showAlert({ title: 'Error', message: `No se pudo quitar la PC: ${e.message}`, icon: 'error_outline', danger: true });
     }

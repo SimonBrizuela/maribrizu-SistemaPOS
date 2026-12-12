@@ -207,6 +207,9 @@ export async function renderObservaciones(container, db) {
     if (!await confirmDialog({ title: 'Eliminar observación', message: '¿Eliminar esta observación?', confirmText: 'Eliminar', danger: true })) return;
     try {
       await updateDoc(doc(db, COL, id), { deleted: true });
+      // Se guarda por REST: el listener lo trae después. La lista no espera.
+      items = items.map(it => (it.id === id ? { ...it, deleted: true } : it));
+      render();
     } catch (e) {
       alertDialog({ title: 'Error', message: 'No se pudo eliminar: ' + escHtml(e.message), type: 'error' });
     }
@@ -262,7 +265,7 @@ export async function renderObservaciones(container, db) {
     const autor = autorInput.value.trim() || myName;
     try {
       const now = new Date().toLocaleString('sv-SE', { timeZone: 'America/Argentina/Buenos_Aires' });
-      await addDoc(collection(db, COL), {
+      const nueva = {
         text,
         context: 'general',
         sale_id: null,
@@ -272,7 +275,11 @@ export async function renderObservaciones(container, db) {
         pc_id: 'web',
         created_at: now,
         deleted: false,
-      });
+      };
+      const ref = await addDoc(collection(db, COL), nueva);
+      // Se guarda por REST: el listener la trae después. La lista no espera.
+      if (!items.some(it => it.id === ref.id)) items = [{ id: ref.id, ...nueva }, ...items];
+      render();
       try { localStorage.setItem(LS_FIRMA, autor); } catch (_) {}
       modal.style.display = 'none';
     } catch (e) {

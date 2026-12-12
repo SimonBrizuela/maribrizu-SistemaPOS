@@ -289,10 +289,19 @@ export async function renderPresupuestos(container, db) {
       tr.addEventListener('click', (ev) => {
         const id = tr.dataset.id;
         const pres = allPresupuestos.find(p => p.id === id);
-        if (pres) openModal(pres);
+        if (pres) openModal(pres, alGuardar);
         ev.stopPropagation();
       });
     });
+  }
+
+  // Lo guardado va por REST y el listener lo trae un momento después: la
+  // lista se pone al día ya con lo que se escribió.
+  function alGuardar(id, cambios) {
+    allPresupuestos = allPresupuestos
+      .map(p => (p.id === id ? { ...p, ...cambios } : p))
+      .filter(p => !p.deleted);
+    render();
   }
 
   // Búsqueda
@@ -303,7 +312,7 @@ export async function renderPresupuestos(container, db) {
 }
 
 // ── Modal de detalle ────────────────────────────────────────────────────────
-function openModal(pres) {
+function openModal(pres, alGuardar = () => {}) {
   // Cerrar otros modales si los hubiera
   document.querySelectorAll('.pres-modal-overlay').forEach(el => el.remove());
 
@@ -404,10 +413,9 @@ function openModal(pres) {
         const { doc: dref } = await import('firebase/firestore');
         const { updateDoc: u } = await import('../firestore_rapido.js');
         const { db } = await import('../firebase.js');
-        await u(dref(db, 'presupuestos', pres.id), {
-          estado: 'anulado',
-          updated_at: new Date().toISOString().slice(0, 19),
-        });
+        const cambios = { estado: 'anulado', updated_at: new Date().toISOString().slice(0, 19) };
+        await u(dref(db, 'presupuestos', pres.id), cambios);
+        alGuardar(pres.id, cambios);
         close();
       } catch (err) {
         alertDialog({ title: 'Error', message: 'No se pudo anular: ' + escHtml(err.message), type: 'error' });
@@ -423,10 +431,9 @@ function openModal(pres) {
         const { doc: dref } = await import('firebase/firestore');
         const { updateDoc: u } = await import('../firestore_rapido.js');
         const { db } = await import('../firebase.js');
-        await u(dref(db, 'presupuestos', pres.id), {
-          deleted: true,
-          updated_at: new Date().toISOString().slice(0, 19),
-        });
+        const cambios = { deleted: true, updated_at: new Date().toISOString().slice(0, 19) };
+        await u(dref(db, 'presupuestos', pres.id), cambios);
+        alGuardar(pres.id, cambios);
         close();
       } catch (err) {
         alertDialog({ title: 'Error', message: 'No se pudo eliminar: ' + escHtml(err.message), type: 'error' });
