@@ -20,6 +20,7 @@
 import { collection, doc, getDocs, orderBy, query } from 'firebase/firestore';
 import { getCached, peekCacheValue, setCacheValue } from '../cache.js';
 import { leerDocRapido } from '../config.js';
+import { marcarEscritoPorRest } from '../escritos_rest.js';
 import { alertDialog, confirmDialog, escHtml } from '../components/dialogs.js';
 import { montarLinkReparto } from '../components/link_reparto.js';
 import { espejarLote, recomputarRubros, motivoDeNoPublicar, nombreBonito,
@@ -568,13 +569,21 @@ function prepararBuscadorDeRubros(lista) {
 
 /* ── Entrada ──────────────────────────────────────────────────────────────── */
 
-export async function renderTiendaAjustes(container, db) {
+/**
+ * @param {object|null} frescos  La config recién traída del server. Viene solo
+ *   desde la revalidación: se pinta con eso y no se vuelve a leer ni a revalidar.
+ */
+export async function renderTiendaAjustes(container, db, frescos = null) {
   _db = db;
   _tocado = false;
 
-  container.innerHTML = `<div style="display:flex;flex-direction:column;gap:12px">
-    ${Array(4).fill('<div class="skel skel-card" style="height:120px"></div>').join('')}
-  </div>`;
+  // Al repintar con lo del server queda el formulario de antes hasta tener el
+  // nuevo: volver al esqueleto se veía como un parpadeo.
+  if (!frescos) {
+    container.innerHTML = `<div style="display:flex;flex-direction:column;gap:12px">
+      ${Array(4).fill('<div class="skel skel-card" style="height:120px"></div>').join('')}
+    </div>`;
+  }
 
   // La copia del cache puede estar vieja si alguien guardó desde otra PC. Si la
   // del server llega distinta se repinta la pantalla, pero solo mientras nadie
@@ -584,13 +593,19 @@ export async function renderTiendaAjustes(container, db) {
     if (_tocado || !container.isConnected) return;
     if (JSON.stringify(frescos) === JSON.stringify(_config)) return;
     console.log('[tienda] la configuración cambió desde otra PC, se repinta');
-    renderTiendaAjustes(container, db);
+    // El cache local del SDK quedó atrasado (nada lo escucha y los guardados
+    // van por REST): las próximas lecturas van directo al server. El repintado
+    // usa lo que trajo el server; si volviera a leer, el cache ganaba otra vez
+    // con lo viejo, la revalidación volvía a dar distinto y la pantalla
+    // quedaba titilando entre el esqueleto y el formulario (15-12).
+    marcarEscritoPorRest('tienda_config/settings');
+    renderTiendaAjustes(container, db, frescos);
   };
 
   let config, publicacion, catalogo;
   try {
     [config, publicacion, catalogo] = await Promise.all([
-      leerConfig(db, alLlegarDelServer),
+      frescos ? frescos : leerConfig(db, alLlegarDelServer),
       // Estricto también: con `{}` todos los rubros salían apagados y prender
       // uno reescribía la publicación con ese solo rubro.
       leerDocRapido(doc(db, 'tienda_config', 'publicacion'),
