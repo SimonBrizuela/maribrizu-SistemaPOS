@@ -25,6 +25,11 @@ from pos_system.utils.promos import (
     promo_match_key as _promo_match_key_pura,
     promo_min_override as _promo_min_override_pura,
     mejor_promo_linea as _mejor_promo_linea,
+    descuentos_por_pago as _descuentos_por_pago,
+    aplicar_descuentos_por_pago as _aplicar_descuentos_por_pago,
+    promo_vale_con_pago as _promo_vale_con_pago,
+    promo_es_por_pago as _promo_es_por_pago,
+    texto_medios_pago as _texto_medios_pago,
 )
 from pos_system.utils.pdf_generator import PDFGenerator
 from pos_system.utils.stock_links import has_links, effective_stock, build_target_index, shown_stock, es_ilimitado
@@ -4666,7 +4671,8 @@ class SalesView(QWidget):
         # 3. Buscar promo activa en Firebase (definidas desde la webapp). Sin
         # sale_mode: productos no-conjunto se venden de una sola forma.
         refs = self._promo_refs_for(product)
-        best = _mejor_promo_linea(self._firebase_promos, refs, quantity, original_price, color=color)
+        best = _mejor_promo_linea(self._firebase_promos, refs, quantity, original_price, color=color,
+                                  rubro=product.get('rubro') or '')
         if best is not None:
             fb_promo, eff, fb_disc, label = best
             if fb_disc > discount_amount:
@@ -4912,7 +4918,8 @@ class SalesView(QWidget):
         best = None
         if es_entera and int(round(qty)) >= 1:
             best = _mejor_promo_linea(self._firebase_promos, refs, int(round(qty)), base,
-                                      color=color, sale_mode=sale_mode)
+                                      color=color, sale_mode=sale_mode,
+                                      rubro=(product or {}).get('rubro') or '')
         if best is not None:
             fb_promo, eff, disc, label = best
             item['unit_price']      = eff
@@ -5184,6 +5191,30 @@ class SalesView(QWidget):
         self._sacar_widget_de_celda(fila, col)
         self.cart_table.setCellWidget(fila, col, widget)
 
+    def _hint_promos_pago(self) -> str:
+        """'JUGUETERIA · 10% pagando en efectivo o transferencia: -$3.820'."""
+        promos = [p for p in (self._firebase_promos or [])
+                  if p.get('activo', True) and _promo_es_por_pago(p)]
+        if not promos or not self.cart:
+            return ''
+        datos = self._datos_para_promo_pago(self.cart)
+        lineas = []
+        for p in promos:
+            medio = next(((t, sub) for t, sub in (('cash', 'Efectivo'), ('transfer', 'Transferencia'))
+                          if _promo_vale_con_pago(p, t, sub)), None)
+            if not medio:
+                continue
+            d = _descuentos_por_pago(self.cart, datos, [p], medio[0], medio[1])
+            ahorro = round(sum(m for m, _q in d.values()), 2)
+            if ahorro <= 0:
+                continue
+            cond = f"{float(p.get('valor') or 0):g}% " if p.get('tipo') == 'percentage' else ''
+            lineas.append(f"<b>{p.get('nombre') or 'Promo'}</b> · {cond}pagando en "
+                          f"{_texto_medios_pago(p)}: <b>-${ahorro:,.0f}</b>")
+        if not lineas:
+            return ''
+        return '<br>'.join(lineas) + '<br><i>Se descuenta solo en Cobrar al elegir el medio.</i>'
+
     def _update_promo_hints(self):
         """
         Muestra dos tipos de avisos en el cartel:
@@ -5310,6 +5341,13 @@ class SalesView(QWidget):
                 if nombre_promo and nombre_promo != desc_txt:
                     hint += f' ({nombre_promo})'
                 hints.append(hint)
+
+        # Promos por medio de pago: en el carrito todavía no se descuentan
+        # (no se sabe cómo paga), pero el cajero tiene que poder decírselo al
+        # cliente antes de que saque la tarjeta.
+        hint_pago = self._hint_promos_pago()
+        if hint_pago:
+            hints.append(hint_pago)
 
         if hints:
             from pos_system.ui.theme import COLORS as _T2
@@ -6241,6 +6279,27 @@ class SalesView(QWidget):
         finally:
             self._soltar_cobro_vivo()
 
+    def _datos_para_promo_pago(self, lineas):
+        """Por renglón: con qué se puede reconocer el producto (refs) y su
+        rubro, para las promos por medio de pago. None en lo que no es un
+        producto del catálogo (Varios, productos madre)."""
+        datos = []
+        for it in lineas:
+            pid = it.get('product_id')
+            if not pid or it.get('is_varios') or it.get('is_varios_2') or it.get('is_mp'):
+                datos.append(None)
+                continue
+            try:
+                prod = self.product_model.get_by_id(int(pid))
+            except Exception:
+                prod = None
+            if not prod:
+                datos.append(None)
+                continue
+            datos.append({'refs': self._promo_refs_for(prod),
+                          'rubro': prod.get('rubro') or ''})
+        return datos
+
     def _cobrar_y_registrar(self):
         """Pantalla de cobro, venta, factura o ticket. La llama complete_sale
         con el carrito ya revisado."""
@@ -6252,10 +6311,25 @@ class SalesView(QWidget):
         desc_manual_nombre = (self.descuento_manual or {}).get('nombre') or ''
         total = sum(item['subtotal'] for item in cart_cobro)
 
-        # Abrir dialogo de pago
-        dialog = PaymentDialog(self, total=total, cart=cart_cobro)
+        # Abrir dialogo de pago. Las promos que dependen del medio de pago
+        # (ej. "10% en Juguetería pagando en efectivo o transferencia") se
+        # resuelven ahí adentro: el total cambia según lo que se elija.
+        promos_pago = [p for p in (self._firebase_promos or [])
+                       if p.get('activo', True) and _promo_es_por_pago(p)]
+        extra_pago = {}
+        if promos_pago:
+            extra_pago = {'promos_pago': promos_pago,
+                          'datos_pago': self._datos_para_promo_pago(cart_cobro)}
+        dialog = PaymentDialog(self, total=total, cart=cart_cobro, **extra_pago)
         if dialog.exec_() != QDialog.Accepted:
             return
+        desc_pago_monto, desc_pago_detalle = 0.0, ''
+        if promos_pago:
+            # Lo que se cobra es lo que quedó en la pantalla de cobro.
+            cart_cobro = dialog.cart
+            total = dialog.total
+            desc_pago_monto = dialog.descuento_pago_monto
+            desc_pago_detalle = dialog.descuento_pago_detalle
 
         payment_type = dialog.payment_type
         cash_received = dialog.cash_received
@@ -6279,6 +6353,9 @@ class SalesView(QWidget):
         if desc_manual_nombre and desc_manual_monto > 0:
             detalle_desc = f'Descuento {desc_manual_nombre}: -${desc_manual_monto:,.2f}'
             nota_factura = f'{nota_factura} · {detalle_desc}'.strip(' ·') if nota_factura else detalle_desc
+        if desc_pago_detalle and desc_pago_monto > 0:
+            nota_factura = (f'{nota_factura} · {desc_pago_detalle}'.strip(' ·')
+                            if nota_factura else desc_pago_detalle)
 
         sale_data = {
             'total_amount':    total,
@@ -7627,13 +7704,19 @@ class PromosQuickDialog(QDialog):
             for v in (fb.get('variantes') or []):
                 if isinstance(v, dict) and v.get('producto_id'):
                     refs_join.append(v['producto_id'])
+            aviso = ''
+            if fb.get('rubros') or _promo_es_por_pago(fb):
+                aviso = f'{self._fmt_cond_firebase(fb)}.\n\nSe aplica sola, no hay que cargarla.'
+                if _promo_es_por_pago(fb):
+                    aviso += ' El descuento aparece en la pantalla de Cobrar al elegir el medio de pago.'
             out.append({
                 'name': fb.get('nombre', 'Promo'),
                 'cond': self._fmt_cond_firebase(fb),
                 'desc': desc,
-                'product_id': self._first_product_id(refs_join),
+                'product_id': None if fb.get('rubros') else self._first_product_id(refs_join),
                 'qty_min': qty_min,
                 'source': 'firebase',
+                'aviso': aviso,
             })
         # Productos con descuento local
         try:
@@ -7664,8 +7747,17 @@ class PromosQuickDialog(QDialog):
         return out
 
     def _fmt_cond_firebase(self, fb):
+        cond = self._fmt_alcance_firebase(fb)
+        medios = _texto_medios_pago(fb)
+        return f'{cond} · pagando en {medios}' if medios else cond
+
+    def _fmt_alcance_firebase(self, fb):
         prods = fb.get('productos') or []
         variantes = fb.get('variantes') or []
+        rubros = [str(r) for r in (fb.get('rubros') or []) if r]
+        if rubros:
+            return 'Todo ' + (f'el rubro {rubros[0]}' if len(rubros) == 1
+                              else 'los rubros ' + ', '.join(rubros))
         total = len(prods) + len(variantes)
         if total == 0:
             return 'Sin productos asociados'
@@ -7742,13 +7834,13 @@ class PromosQuickDialog(QDialog):
         lay.addWidget(d)
         # Hacer clickeable: emite (product_id, qty)
         pid = p.get('product_id')
-        def _click(_evt, p_id=pid, q=qty_min):
+        def _click(_evt, p_id=pid, q=qty_min, aviso=p.get('aviso') or ''):
             if p_id:
                 self.product_chosen.emit(int(p_id), int(q))
                 self.accept()
             else:
                 QMessageBox.information(self, 'Promoción',
-                    'Esta promoción no tiene productos vinculados.')
+                    aviso or 'Esta promoción no tiene productos vinculados.')
         card.mousePressEvent = _click
         return card
 
@@ -7756,10 +7848,21 @@ class PromosQuickDialog(QDialog):
 class PaymentDialog(QDialog):
     """Dialogo de cobro: seleccion de pago, monto y teclado numerico"""
 
-    def __init__(self, parent=None, total: float = 0.0, cart=None):
+    def __init__(self, parent=None, total: float = 0.0, cart=None,
+                 promos_pago=None, datos_pago=None):
         super().__init__(parent)
         self.total = total
         self.cart = cart or []
+        # Promos que dependen del medio de pago: se recalculan cada vez que
+        # cambia el medio. `_cart_base`/`_total_base` son el carrito sin ellas.
+        self._cart_base = list(self.cart)
+        self._total_base = total
+        self._promos_pago = list(promos_pago or [])
+        self._datos_pago = list(datos_pago or [])
+        self._promo_pago_lbl = None
+        self._items_tbl = None
+        self.descuento_pago_monto = 0.0
+        self.descuento_pago_detalle = ''
         self.payment_type = 'cash'
         self.cash_received = 0.0
         self.change_given = 0.0
@@ -7784,6 +7887,8 @@ class PaymentDialog(QDialog):
         from PyQt5.QtWidgets import QApplication
         self._avail = QApplication.primaryScreen().availableGeometry()
         self.init_ui()
+        # Arranca en Efectivo: si hay promo por medio de pago, ya se ve aplicada.
+        self._aplicar_promo_pago()
         w = max(520, min(680, int(self._avail.width() * 0.58)))
         self.setFixedWidth(w)
         self.adjustSize()
@@ -7926,6 +8031,14 @@ class PaymentDialog(QDialog):
         total_row.addWidget(self.total_lbl)
         main.addLayout(total_row)
 
+        # Promo por medio de pago: dice cuánto se descuenta y por qué, o
+        # cuánto se ahorraría pagando de otra forma.
+        if self._promos_pago:
+            self._promo_pago_lbl = QLabel('')
+            self._promo_pago_lbl.setWordWrap(True)
+            self._promo_pago_lbl.setVisible(False)
+            main.addWidget(self._promo_pago_lbl)
+
         sep = QFrame(); sep.setFrameShape(QFrame.HLine); sep.setStyleSheet('color:#dcd6c8;')
         main.addWidget(sep)
 
@@ -7966,6 +8079,7 @@ class PaymentDialog(QDialog):
             items_tbl.verticalHeader().setDefaultSectionSize(row_h)
             items_tbl.setFixedHeight(22 + row_h * max_visible + 2)
             main.addWidget(items_tbl)
+            self._items_tbl = items_tbl
 
         # ── Botones forma de pago ──
         pay_row = QHBoxLayout(); pay_row.setSpacing(8)
@@ -8441,6 +8555,7 @@ class PaymentDialog(QDialog):
                 self._subtype_row_widget.setVisible(False)
             # Foco inicial sobre el campo efectivo
             self._set_mixed_focus('cash')
+        self._aplicar_promo_pago()
 
     def precargar_pago(self, payment_type: str):
         """Deja elegido el medio con que pagó un pedido de la tienda.
@@ -8516,6 +8631,79 @@ class PaymentDialog(QDialog):
             b.setChecked(False)
         if btn:
             btn.setChecked(True)
+        self._aplicar_promo_pago()
+
+    def _aplicar_promo_pago(self):
+        """Recalcula el total según el medio de pago elegido.
+
+        Con efectivo o transferencia se descuenta lo que corresponda; con
+        tarjeta vuelve el precio de lista y el cartel avisa cuánto se
+        ahorraría el cliente pagando de la otra forma.
+        """
+        if not self._promos_pago:
+            return
+        descuentos = _descuentos_por_pago(self._cart_base, self._datos_pago, self._promos_pago,
+                                          self.payment_type, self.payment_subtype)
+        self.cart = _aplicar_descuentos_por_pago(self._cart_base, descuentos)
+        monto = round(sum(m for m, _p in descuentos.values()), 2)
+        self.descuento_pago_monto = monto
+        self.total = round(self._total_base - monto, 2)
+
+        por_promo = {}
+        for m, p in descuentos.values():
+            nombre = p.get('nombre') or 'Promo'
+            por_promo[nombre] = por_promo.get(nombre, 0) + m
+        self.descuento_pago_detalle = ' · '.join(
+            f'{n}: -${v:,.2f}' for n, v in por_promo.items())
+
+        self.total_lbl.setText(f'${self.total:,.2f}')
+        if self._items_tbl is not None:
+            for row, it in enumerate(self.cart):
+                cell = self._items_tbl.item(row, 2)
+                if cell is not None:
+                    cell.setText(f'${float(it.get("subtotal", 0)):,.2f}')
+
+        lbl = self._promo_pago_lbl
+        if lbl is not None:
+            if monto > 0:
+                renglones = {}
+                for m, p in descuentos.values():
+                    cond = (f"{float(p.get('valor') or 0):g}% " if p.get('tipo') == 'percentage' else '')
+                    clave = (f"{p.get('nombre') or 'Promo'} · {cond}pagando en "
+                             f"{_texto_medios_pago(p)}")
+                    renglones[clave] = renglones.get(clave, 0) + m
+                texto = '<br>'.join(f'<b>{k}: -${v:,.2f}</b>' for k, v in renglones.items())
+                lbl.setText(f'{texto}<br><span style="font-size:11px;">'
+                            f'Sin el descuento: ${self._total_base:,.2f}</span>')
+                lbl.setStyleSheet('background:#f0fdf4; color:#3d7a3a; border:1px solid #3d7a3a;'
+                                  ' border-radius:6px; padding:5px 9px; font-size:12px;')
+                lbl.setVisible(True)
+            else:
+                # ¿Cuánto se ahorraría pagando en efectivo? Así el cajero lo
+                # puede ofrecer antes de pasar la tarjeta.
+                posibles = {}
+                for p in self._promos_pago:
+                    for medio, sub in (('cash', 'Efectivo'), ('transfer', 'Transferencia')):
+                        if _promo_vale_con_pago(p, medio, sub):
+                            d = _descuentos_por_pago(self._cart_base, self._datos_pago, [p], medio, sub)
+                            ahorro = round(sum(m for m, _q in d.values()), 2)
+                            if ahorro > 0:
+                                posibles[p.get('nombre') or 'Promo'] = (ahorro, _texto_medios_pago(p))
+                            break
+                if posibles:
+                    lineas = [f'{n}: -${a:,.2f} pagando en {t}' for n, (a, t) in posibles.items()]
+                    lbl.setText('Con este medio no hay descuento.<br>' + '<br>'.join(lineas))
+                    lbl.setStyleSheet('background:#fff8eb; color:#8a5a00; border:1px solid #e0b062;'
+                                      ' border-radius:6px; padding:5px 9px; font-size:12px;')
+                    lbl.setVisible(True)
+                else:
+                    lbl.setVisible(False)
+
+        if hasattr(self, 'change_lbl'):
+            if self.payment_type == 'cash' and self._raw_amount:
+                self._update_change()
+        if hasattr(self, 'mix_status') and self.payment_type == 'mixed':
+            self._update_mixed_status()
 
     @staticmethod
     def _fmt_input(raw: str) -> str:

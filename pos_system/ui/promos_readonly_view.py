@@ -2,6 +2,7 @@
 Vista de solo lectura de promociones activas — para cajeros.
 Muestra las promos desde Firebase. Sin botones de edición.
 """
+from pos_system.utils.promos import texto_medios_pago
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QTableWidget,
     QTableWidgetItem, QHeaderView, QPushButton, QFrame
@@ -197,7 +198,14 @@ class PromosReadOnlyView(QWidget):
             if isinstance(productos, str):
                 productos = [productos]
             variantes = p.get('variantes') or []
-            prods_txt = self._resolve_product_names(productos, variantes)
+            rubros = [str(r) for r in (p.get('rubros') or []) if r]
+            if rubros:
+                prods_txt = 'Rubro ' + ', '.join(rubros)
+            else:
+                prods_txt = self._resolve_product_names(productos, variantes)
+            medios = texto_medios_pago(p)
+            if medios:
+                prods_txt += f'  ·  solo pagando en {medios}'
             self.table.setItem(row, 4, QTableWidgetItem(prods_txt))
 
     def _resolve_product_names(self, productos: list, variantes: list = None) -> str:
