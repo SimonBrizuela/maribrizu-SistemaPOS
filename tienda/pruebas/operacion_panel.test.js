@@ -1449,6 +1449,75 @@ describe('Promociones', () => {
     expect(document.getElementById('grpCantReq').style.display).not.toBe('none');
   });
 
+  it('la promo de un rubro entero dice el rubro y el medio de pago', async () => {
+    // Navidad 2026: "toda la juguetería 10% en efectivo o transferencia".
+    datos.porColeccion.catalogo.push(
+      { __id: 'j1', doc_id: 'j1', id: 91, nombre: 'PELUCHE', rubro: 'JUGUETERÍA', precio_venta: 19100 },
+      { __id: 'j2', doc_id: 'j2', id: 92, nombre: 'AUTITO', rubro: 'JUGUETERIA', precio_venta: 4100 },
+    );
+    datos.porColeccion.promociones = [
+      { __id: 'pr9', nombre: 'JUGUETERIA', tipo: 'percentage', valor: 10, activo: true,
+        productos: [], variantes: [], rubros: ['JUGUETERÍA'],
+        medios_pago: ['efectivo', 'transferencia'] },
+    ];
+    const c = await montar('promociones', 'renderPromociones');
+    const t = plano(c);
+    expect(t).toContain('JUGUETERÍA · 2 productos');
+    expect(t).toContain('Solo pagando en efectivo o transferencia');
+    expect(t).not.toContain('Sin productos asignados');
+  });
+
+  it('guarda una promo de rubro con el medio de pago, sin productos', async () => {
+    datos.porColeccion.catalogo.push(
+      { __id: 'j1', doc_id: 'j1', id: 91, nombre: 'PELUCHE', rubro: 'JUGUETERÍA', precio_venta: 19100 },
+    );
+    await montar('promociones', 'renderPromociones');
+    document.getElementById('btnNuevaPromo').click();
+    await esperar(30);
+    tipear(document.getElementById('mNombre'), 'JUGUETERIA');
+    tipear(document.getElementById('mTipo'), 'percentage');
+    tipear(document.getElementById('mValor'), '10');
+    // Con "Productos elegidos" el bloque de rubro no se ve.
+    expect(document.getElementById('grpRubro').classList.contains('field-hide')).toBe(true);
+    document.querySelector('[data-alcance="rubro"]').click();
+    expect(document.getElementById('grpRubro').classList.contains('field-hide')).toBe(false);
+    expect(document.getElementById('grpProductos').classList.contains('field-hide')).toBe(true);
+    tipear(document.getElementById('mRubro'), 'JUGUETERÍA');
+    tipear(document.getElementById('mMedioPago'), 'efectivo_transferencia');
+    document.getElementById('mBtnSave').click();
+    await esperar(50);
+    const w = datos.escrituras.find(e => e.datos?.nombre === 'JUGUETERIA');
+    expect(w).toBeTruthy();
+    expect(w.datos.rubros).toEqual(['JUGUETERÍA']);
+    expect(w.datos.medios_pago).toEqual(['efectivo', 'transferencia']);
+    expect(w.datos.productos).toEqual([]);
+    expect(w.datos.valor).toBe(10);
+  });
+
+  it('una promo por productos no guarda medio de pago', async () => {
+    // Una caja sin actualizar no lee medios_pago: con productos, la aplicaría
+    // siempre. Por eso el medio de pago solo va con rubro entero.
+    await montar('promociones', 'renderPromociones');
+    document.getElementById('btnNuevaPromo').click();
+    await esperar(30);
+    document.querySelector('[data-alcance="rubro"]').click();
+    tipear(document.getElementById('mMedioPago'), 'efectivo_transferencia');
+    document.querySelector('[data-alcance="productos"]').click();
+    tipear(document.getElementById('mNombre'), 'Lápices');
+    tipear(document.getElementById('mValor'), '5');
+    const buscar = document.getElementById('mProductoSearch');
+    tipear(buscar, 'LAPIZ');
+    await esperar(20);
+    document.querySelector('#mProductoResults .product-result-item')?.click();
+    document.getElementById('mBtnSave').click();
+    await esperar(50);
+    const w = datos.escrituras.find(e => e.datos?.nombre === 'Lápices');
+    expect(w).toBeTruthy();
+    expect(w.datos.productos.length).toBe(1);
+    expect(w.datos.medios_pago).toEqual([]);
+    expect(w.datos.rubros).toEqual([]);
+  });
+
   it('sin promos muestra el vacío', async () => {
     datos.porColeccion.promociones = [];
     const c = await montar('promociones', 'renderPromociones');

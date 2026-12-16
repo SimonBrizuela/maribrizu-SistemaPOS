@@ -13,6 +13,26 @@ const TIPOS_PROMO = {
   bundle:     { label: 'Pack / Combo',           icon: 'inventory' },
 };
 
+// Medios de pago con los que vale una promo. Vacío = cualquiera. El POS los
+// lee en pos_system/utils/promos.py (promo_vale_con_pago): no cambiar las
+// palabras sin cambiarlas allá.
+const MEDIOS_PAGO_OPCIONES = {
+  '':                       { label: 'Cualquier medio de pago', medios: [] },
+  'efectivo_transferencia': { label: 'Solo pagando en efectivo o transferencia', medios: ['efectivo', 'transferencia'] },
+};
+
+function medioPagoKey(medios) {
+  const m = (Array.isArray(medios) ? medios : []).map(x => String(x).toLowerCase()).sort().join(',');
+  return m === 'efectivo,transferencia' ? 'efectivo_transferencia' : '';
+}
+
+// "Juguetería " y "JUGUETERIA" son el mismo rubro: el catálogo tiene las dos
+// formas. Misma regla que normalizar_rubro del POS.
+export function normalizarRubro(r) {
+  return String(r || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase().split(/\s+/).filter(Boolean).join(' ');
+}
+
 function fmt(n) {
   return Number(n || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
@@ -35,18 +55,19 @@ export async function renderPromociones(container, db) {
   `;
 
   // ── Cargar datos (cache 60s promos, 2 min catálogo) ───────────────────────
-  const [promosCacheadas, catalogoMap] = await Promise.all([
+  // Del catálogo del store (antes, un getDocs propio de 8000 productos).
+  const cargarCatalogo = () => getCached('catalogo:all', async () => {
+    const snap = await getDocs(query(collection(db, 'catalogo'), orderBy('nombre')));
+    return snap.docs.map(d => ({ ...d.data(), doc_id: d.id }));
+  }, { ttl: 10 * 60 * 1000, memOnly: true });
+  const [promosCacheadas, catalogoMap, rubrosCatalogo] = await Promise.all([
     getCached('promos:lista', async () => {
       const snap = await getDocs(query(collection(db, 'promociones'), orderBy('created_at', 'desc')));
       return snap.docs.map(d => ({ _id: d.id, ...d.data() }));
     }, { ttl: 60000, memOnly: true }),
     // v3 agrega detección de modos de venta (pack/unidad) por producto y variante.
     getCached('promos:catalogo_min_v3', async () => {
-      // Del catálogo del store (antes, un getDocs propio de 8000 productos).
-      const catalogo = await getCached('catalogo:all', async () => {
-        const snap = await getDocs(query(collection(db, 'catalogo'), orderBy('nombre')));
-        return snap.docs.map(d => ({ ...d.data(), doc_id: d.id }));
-      }, { ttl: 10 * 60 * 1000, memOnly: true });
+      const catalogo = await cargarCatalogo();
       const map = {};
       catalogo.forEach(data => {
         const d = { id: data.doc_id };
@@ -92,7 +113,31 @@ export async function renderPromociones(container, db) {
       });
       return map;
     }, { ttl: 120000, memOnly: true }),
+    // Rubros del catálogo con cuántos productos tiene cada uno. Se agrupan sin
+    // tildes y se muestra la forma más usada ("JUGUETERÍA", no "JUGUETERIA").
+    getCached('promos:rubros_v1', async () => {
+      const catalogo = await cargarCatalogo();
+      const grupos = {};
+      catalogo.forEach(p => {
+        const raw = String(p.rubro || '').trim();
+        const key = normalizarRubro(raw);
+        if (!key) return;
+        const g = grupos[key] || (grupos[key] = { key, total: 0, formas: {} });
+        g.total += 1;
+        g.formas[raw] = (g.formas[raw] || 0) + 1;
+      });
+      return Object.values(grupos).map(g => ({
+        key: g.key,
+        nombre: Object.entries(g.formas).sort((a, b) => b[1] - a[1])[0][0],
+        total: g.total,
+      })).sort((a, b) => b.total - a.total);
+    }, { ttl: 120000, memOnly: true }),
   ]);
+
+  function rubroInfo(r) {
+    const key = normalizarRubro(r);
+    return rubrosCatalogo.find(x => x.key === key) || { key, nombre: String(r || ''), total: 0 };
+  }
 
   // Copia local mutable: la vista modifica esta lista (toggle, delete, add)
   let promociones = [...promosCacheadas];
@@ -246,6 +291,11 @@ export async function renderPromociones(container, db) {
     .btn-save { background:var(--primary); color:#fff; border:none; border-radius:8px; padding:9px 22px; font-size:14px; font-weight:700; cursor:pointer; }
     .btn-save:hover { background:var(--primary-dark); }
     .field-hide { display:none; }
+    .pm-alcance { display:inline-flex; border:1.5px solid var(--border); border-radius:8px; overflow:hidden; }
+    .pm-alcance-btn { background:var(--surface); color:var(--text-muted); border:none; padding:8px 14px; font-size:13px; font-weight:600; cursor:pointer; font-family:inherit; }
+    .pm-alcance-btn + .pm-alcance-btn { border-left:1.5px solid var(--border); }
+    .pm-alcance-btn:hover { color:var(--text); }
+    .pm-alcance-btn.on { background:var(--primary); color:#fff; }
     /* Mini input dentro del toggle de modo: sin spinners nativos */
     .modo-min-input::-webkit-outer-spin-button,
     .modo-min-input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
@@ -307,6 +357,8 @@ export async function renderPromociones(container, db) {
         return `${n} · ${v.color}${modoSuffix(key)}`;
       });
       const itemsNombres = [...productosNombres, ...variantesNombres];
+      const rubrosArr = Array.isArray(p.rubros) ? p.rubros.filter(Boolean) : [];
+      const mediosKey = medioPagoKey(p.medios_pago);
 
       let detalleHtml = '';
       if (p.tipo === 'percentage') {
@@ -343,7 +395,16 @@ export async function renderPromociones(container, db) {
         ${detalleHtml}
         ${cantMinHtml}
         ${cantMaxHtml}
-        ${itemsNombres.length > 0 ? `
+        ${mediosKey ? `<div class="promo-detail"><span class="material-icons">payments</span>Solo pagando en <b>efectivo o transferencia</b></div>` : ''}
+        ${rubrosArr.length > 0 ? `
+          <div class="promo-products-lbl">Rubro entero</div>
+          <div class="promo-products">
+            ${rubrosArr.map(r => {
+              const info = rubroInfo(r);
+              const txt = `${escHtml(info.nombre)}${info.total ? ` · ${info.total} productos` : ''}`;
+              return `<span class="promo-product-tag" title="${txt}">${txt}</span>`;
+            }).join('')}
+          </div>` : itemsNombres.length > 0 ? `
           <div class="promo-products-lbl">
             Productos (${productosNombres.length})${variantesNombres.length ? ` · Variantes (${variantesNombres.length})` : ''}
           </div>
@@ -460,6 +521,9 @@ export async function renderPromociones(container, db) {
       }
     }
     selectedItems.forEach(ensureModos);
+    // Rubros enteros (forma guardada tal cual se eligió en la lista).
+    const selectedRubros = Array.isArray(promo?.rubros) ? promo.rubros.filter(Boolean) : [];
+    let alcance = selectedRubros.length ? 'rubro' : 'productos';
 
     const modal = document.createElement('div');
     modal.className = 'promo-modal';
@@ -517,8 +581,39 @@ export async function renderPromociones(container, db) {
         </div>
       </div>
 
-      <!-- Productos y variantes -->
+      <!-- A qué se aplica -->
       <div class="form-group">
+        <label>Se aplica a *</label>
+        <div class="pm-alcance" role="radiogroup">
+          <button type="button" class="pm-alcance-btn" data-alcance="productos">Productos elegidos</button>
+          <button type="button" class="pm-alcance-btn" data-alcance="rubro">Un rubro entero</button>
+        </div>
+      </div>
+
+      <!-- Rubro entero -->
+      <div id="grpRubro">
+        <div class="form-group">
+          <label for="mRubro">Rubro *</label>
+          <select id="mRubro">
+            <option value="">Elegí un rubro…</option>
+            ${rubrosCatalogo.map(r => `<option value="${escHtml(r.nombre)}">${escHtml(r.nombre)} (${r.total} productos)</option>`).join('')}
+          </select>
+          <div class="selected-products-list" id="mSelectedRubros"></div>
+          <div class="form-hint">Entran todos los productos del rubro, también los que se carguen después.</div>
+        </div>
+        <div class="form-group">
+          <label for="mMedioPago">Medio de pago</label>
+          <select id="mMedioPago">
+            ${Object.entries(MEDIOS_PAGO_OPCIONES).map(([k, v]) =>
+              `<option value="${k}" ${medioPagoKey(promo?.medios_pago) === k ? 'selected' : ''}>${v.label}</option>`
+            ).join('')}
+          </select>
+          <div class="form-hint" id="hintMedioPago"></div>
+        </div>
+      </div>
+
+      <!-- Productos y variantes -->
+      <div class="form-group" id="grpProductos">
         <label>Buscar y agregar productos o variantes *</label>
         <div class="product-search-box">
           <input id="mProductoSearch" type="text" placeholder="Escribí nombre, color o código...">
@@ -630,6 +725,57 @@ export async function renderPromociones(container, db) {
     }
     renderSelectedChips();
 
+    // ── Rubro entero ──
+    function renderRubros() {
+      const cont = modal.querySelector('#mSelectedRubros');
+      cont.innerHTML = selectedRubros.map(r => {
+        const info = rubroInfo(r);
+        return `<div class="pm-chip">
+          <div class="pm-chip-head">
+            <span class="pm-chip-name" title="${escHtml(info.nombre)}">${escHtml(info.nombre)}${info.total ? ` <small style="color:var(--text-muted);font-weight:500">· ${info.total} productos</small>` : ''}</span>
+            <button data-remove-rubro="${escHtml(r)}" class="pm-x" title="Quitar el rubro">×</button>
+          </div>
+        </div>`;
+      }).join('');
+      cont.querySelectorAll('button[data-remove-rubro]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const idx = selectedRubros.indexOf(btn.dataset.removeRubro);
+          if (idx > -1) selectedRubros.splice(idx, 1);
+          renderRubros();
+        });
+      });
+    }
+    modal.querySelector('#mRubro').addEventListener('change', e => {
+      const v = e.target.value;
+      e.target.value = '';
+      if (!v || selectedRubros.some(r => normalizarRubro(r) === normalizarRubro(v))) return;
+      selectedRubros.push(v);
+      renderRubros();
+    });
+    function updateHintMedioPago() {
+      const k = modal.querySelector('#mMedioPago').value;
+      modal.querySelector('#hintMedioPago').textContent = k
+        ? 'La caja lo descuenta sola en la pantalla de Cobrar al elegir Efectivo, Transferencia o Pago Mixto. Con tarjeta no se aplica.'
+        : 'Se descuenta en el carrito, se pague como se pague.';
+    }
+    modal.querySelector('#mMedioPago').addEventListener('change', updateHintMedioPago);
+    function updateAlcance() {
+      modal.querySelectorAll('.pm-alcance-btn').forEach(b => {
+        const on = b.dataset.alcance === alcance;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-checked', on ? 'true' : 'false');
+      });
+      modal.querySelector('#grpRubro').classList.toggle('field-hide', alcance !== 'rubro');
+      modal.querySelector('#grpProductos').classList.toggle('field-hide', alcance !== 'productos');
+    }
+    modal.querySelectorAll('.pm-alcance-btn').forEach(b => b.addEventListener('click', () => {
+      alcance = b.dataset.alcance;
+      updateAlcance();
+    }));
+    renderRubros();
+    updateHintMedioPago();
+    updateAlcance();
+
     // Búsqueda unificada (productos + variantes)
     const searchInput = modal.querySelector('#mProductoSearch');
     const resultsDiv  = modal.querySelector('#mProductoResults');
@@ -736,7 +882,9 @@ export async function renderPromociones(container, db) {
       const cantMax   = (cantMaxRaw === '' || cantMaxRaw == null) ? 0 : (parseInt(cantMaxRaw) || 0);
 
       if (!nombre) { alertDialog({ title: 'Falta el nombre', message: 'El nombre es obligatorio.', type: 'warning' }); return; }
-      if (selectedItems.length === 0) { alertDialog({ title: 'Sin productos', message: 'Debés seleccionar al menos un producto o variante.', type: 'warning' }); return; }
+      const porRubro = alcance === 'rubro';
+      if (porRubro && selectedRubros.length === 0) { alertDialog({ title: 'Sin rubro', message: 'Elegí el rubro al que se aplica la promoción.', type: 'warning' }); return; }
+      if (!porRubro && selectedItems.length === 0) { alertDialog({ title: 'Sin productos', message: 'Debés seleccionar al menos un producto o variante.', type: 'warning' }); return; }
       if ((tipo === 'percentage' || tipo === 'fixed' || tipo === 'bundle') && valor <= 0) {
         alertDialog({ title: 'Valor inválido', message: 'Ingresá un valor mayor a 0.', type: 'warning' }); return;
       }
@@ -747,7 +895,7 @@ export async function renderPromociones(container, db) {
       // Divido selectedItems en productos (parent) y variantes específicas
       const productosArr = [];
       const variantesArr = [];
-      selectedItems.forEach(k => {
+      (porRubro ? [] : selectedItems).forEach(k => {
         if (k.includes(VAR_SEP)) {
           const [pid, color] = k.split(VAR_SEP);
           variantesArr.push({ producto_id: pid, color });
@@ -759,7 +907,7 @@ export async function renderPromociones(container, db) {
       // (todos los modos activos con min=0). Así no inflamos el doc si el usuario no toca nada.
       // Forma persistida: { key: { mode: { min: N }, ... } }
       const modosMap = {};
-      selectedItems.forEach(k => {
+      (porRubro ? [] : selectedItems).forEach(k => {
         const disponibles = modosForKey(k);
         const activos = modosPorItem[k] || {};
         const activeKeys = Object.keys(activos);
@@ -787,6 +935,11 @@ export async function renderPromociones(container, db) {
         productos:          productosArr,
         variantes:          variantesArr,
         modos:              modosMap,
+        rubros:             porRubro ? [...selectedRubros] : [],
+        // El medio de pago solo va con rubro entero: una caja sin actualizar
+        // no lo lee y aplicaría siempre una promo por producto; con rubro, una
+        // caja vieja simplemente no la ve.
+        medios_pago:        porRubro ? MEDIOS_PAGO_OPCIONES[modal.querySelector('#mMedioPago').value].medios : [],
         activo:             isEdit ? (promo.activo !== false) : true,
         updated_at:         serverTimestamp(),
       };
