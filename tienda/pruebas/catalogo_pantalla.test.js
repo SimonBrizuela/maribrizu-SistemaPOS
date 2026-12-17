@@ -38,6 +38,19 @@ vi.mock('firebase/firestore', async () => {
   };
   return {
     ...base,
+    // Un lote del SDK que toca `datos.colgarColeccion` no confirma nunca:
+    // como el SDK encolado detrás de los listeners en una PC lenta.
+    writeBatch: (...a) => {
+      const lote = base.writeBatch(...a);
+      let cuelga = false;
+      const marcar = ref => { if (datos.colgarColeccion && ref?._col === datos.colgarColeccion) cuelga = true; };
+      return {
+        set: (ref, ...r) => { marcar(ref); return lote.set(ref, ...r); },
+        update: (ref, ...r) => { marcar(ref); return lote.update(ref, ...r); },
+        delete: (ref) => { marcar(ref); return lote.delete(ref); },
+        commit: () => (cuelga ? new Promise(() => {}) : lote.commit()),
+      };
+    },
     collection: (_db, nombre) => ({ _col: nombre }),
     query: (col, ...partes) => ({ _col: col?._col, partes }),
     getDocs: async (q) => snapshot(q?._col || q?.col?._col),
@@ -87,6 +100,7 @@ beforeEach(() => {
   vi.resetModules();
   localStorage.clear();
   datos.escrituras.length = 0;
+  datos.colgarColeccion = null;
   datos.porColeccion = {
     catalogo: CATALOGO.map(p => ({ ...p })),
     ventas_por_dia: [], inventario: [], inventario_resumen: [], rubros: [],
@@ -496,6 +510,22 @@ describe('el borrador de la ficha', () => {
     for (let i = 0; i < 60 && document.getElementById('ed_nombre'); i++) await esperar();
     expect(enColeccion('catalogo').at(-1).datos.precio_venta).toBe(19500);
     expect(localStorage.getItem('cat:borrador:p3')).toBeNull();
+  });
+
+  it('la copia al inventario no traba la ficha si no contesta', async () => {
+    // El 17-12 la ficha de una pinza quedó en "Guardando..." con el producto
+    // ya escrito en la nube: esperaba la copia al inventario de la caja.
+    datos.colgarColeccion = 'inventario';
+    await abrirCatalogo();
+    await abrirFicha('LAPIZ FABER');
+    tipear(document.getElementById('ed_precio'), '980');
+    document.getElementById('ed_guardar').click();
+    for (let i = 0; i < 60 && document.getElementById('ed_nombre'); i++) await esperar();
+
+    expect(document.getElementById('ed_nombre')).toBeNull();
+    expect(enColeccion('catalogo').at(-1).datos.precio_venta).toBe(980);
+    expect(enColeccion('inventario').at(-1).datos.precio).toBe(980);
+    expect(localStorage.getItem('cat:borrador:p2')).toBeNull();
   });
 
   it('un guardado que sale bien no deja borrador', async () => {

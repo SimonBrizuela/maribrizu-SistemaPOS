@@ -399,12 +399,13 @@ async function pedir(accion, cuerpo, token, espera) {
       signal: control.signal,
     });
   } catch (err) {
-    throw new RestNoDisponible(err?.name === 'AbortError' ? `sin respuesta en ${espera / 1000} s` : (err?.message || 'sin red'));
-  } finally {
     clearTimeout(reloj);
+    throw new RestNoDisponible(err?.name === 'AbortError' ? `sin respuesta en ${espera / 1000} s` : (err?.message || 'sin red'));
   }
-  if (r.status >= 500) throw new RestNoDisponible(`el servidor respondió ${r.status}`);
-  const respuesta = await r.json().catch(() => ({}));
+  if (r.status >= 500) { clearTimeout(reloj); throw new RestNoDisponible(`el servidor respondió ${r.status}`); }
+  // El cuerpo también cuenta para el tope: si se corta a mitad, el abort lo
+  // termina y queda como respuesta vacía en vez de colgar el guardado.
+  const respuesta = await r.json().catch(() => ({})).finally(() => clearTimeout(reloj));
   if (r.ok) return respuesta;
   const error = Array.isArray(respuesta) ? respuesta[0]?.error : respuesta?.error;
   throw errorFirestore(CODIGOS[error?.status] || 'unknown',
@@ -449,14 +450,30 @@ export function conTope(promesa, que, espera = ESPERA_SDK_MS) {
   return Promise.race([promesa, tope]).finally(() => clearTimeout(reloj));
 }
 
-async function tokenDeSesion() {
+const ESPERA_TOKEN_MS = 10000;
+
+/**
+ * El token de la sesión, o null si no hay sesión o no llegó a tiempo. Cuando
+ * vence (cada hora) se pide uno nuevo a Google: con la red mala ese pedido
+ * puede tardar, y mientras tanto el guardado no puede ni empezar. Sin token se
+ * sigue por el SDK, que tiene su propio tope.
+ */
+export async function tokenConTope(espera = ESPERA_TOKEN_MS) {
+  let reloj;
   try {
     const { auth } = await import('./auth.js');
-    return await auth?.currentUser?.getIdToken() || null;
+    const usuario = auth?.currentUser;
+    if (!usuario) return null;
+    const tope = new Promise(resolver => { reloj = setTimeout(() => resolver(null), espera); });
+    return await Promise.race([usuario.getIdToken(), tope]) || null;
   } catch (_) {
     return null;
+  } finally {
+    clearTimeout(reloj);
   }
 }
+
+function tokenDeSesion() { return tokenConTope(); }
 
 /* ── Valores de la REST a los del SDK ──────────────────────────────────── */
 // Como los del SDK y no como los de `tienda_espejo.js` (que da Date): las

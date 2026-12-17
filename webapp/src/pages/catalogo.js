@@ -5765,7 +5765,10 @@ export async function renderCatalogo(container, db) {
         }
 
         // Sincronizar con inventario para que el POS reciba el precio actualizado.
-        try {
+        // Sin esperarlo: el producto ya está guardado, y si esta copia tarda
+        // (el 17-12 cayó al SDK y la ficha quedó en "Guardando..." con todo
+        // ya escrito en la nube) no tiene por qué trabar la ficha.
+        {
           const invDocId = String(idNumFinal);
           const invUpdate = { ultima_actualizacion: serverTimestamp(), nombre: nuevoNombre || '' };
           if (nuevoPrecio !== undefined) invUpdate.precio = nuevoPrecio;
@@ -5774,9 +5777,8 @@ export async function renderCatalogo(container, db) {
           if ('stock' in escrito)        invUpdate.stock  = escrito.stock;
           if (nuevoCosto !== undefined)  invUpdate.costo  = nuevoCosto;
           invUpdate.id = parseInt(invDocId) || invDocId;
-          await actualizarDoc(db, 'inventario', invDocId, invUpdate, { crearSiFalta: true });
-        } catch(e2) {
-          console.warn('No se pudo actualizar inventario:', e2.message);
+          actualizarDoc(db, 'inventario', invDocId, invUpdate, { crearSiFalta: true })
+            .catch(e2 => console.warn('No se pudo actualizar inventario:', e2?.message || e2));
         }
 
         // Actualizar memoria local

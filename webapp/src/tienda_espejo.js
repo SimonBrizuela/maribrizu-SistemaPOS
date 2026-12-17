@@ -35,6 +35,7 @@ import {
 // sync_tienda.py comparada por tienda/pruebas/nombre_bonito.test.js.
 import { conTilde } from '../../tienda/src/formato.js';
 import { marcarEscritoPorRest } from './escritos_rest.js';
+import { conTope, tokenConTope } from './firestore_rapido.js';
 import {
   armarEscrituras, codificarValor, decodificarCampos, decodificarValor,
   esDocumentoYaExistente, rutaDeEscritura,
@@ -1333,16 +1334,13 @@ async function commitRest(writes) {
   throw error;
 }
 
-async function tokenDeSesion() {
-  try {
-    const { auth } = await import('./auth.js');
-    return await auth?.currentUser?.getIdToken() || null;
-  } catch (_) {
-    return null;
-  }
-}
+function tokenDeSesion() { return tokenConTope(); }
 
-/** El mismo lote por el SDK, para cuando la REST no está. */
+/**
+ * El mismo lote por el SDK, para cuando la REST no está. Con tope: el commit
+ * del SDK espera la cola de los listeners, y el 17-12 la ficha de un producto
+ * quedó en "Guardando..." con todo ya escrito en la nube, esperando esto.
+ */
 async function escribirLoteSdk(db, escrituras) {
   const lote = writeBatch(db);
   for (const e of escrituras) {
@@ -1368,7 +1366,7 @@ async function escribirLoteSdk(db, escrituras) {
     if (e.marcaTiempo) datos[e.marcaTiempo] = serverTimestamp();
     lote.set(referencia, datos);
   }
-  await lote.commit();
+  await conTope(lote.commit(), 'el guardado');
 }
 
 async function proximoOrden(db) {
