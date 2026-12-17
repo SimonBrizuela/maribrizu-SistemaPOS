@@ -377,3 +377,27 @@ describe('piezas sueltas', () => {
     expect(t.sumar).toBeNull();
   });
 });
+
+describe('respetarLaNube', () => {
+  it('lo que no se tocó y la nube cambió queda como está en la nube', async () => {
+    const { respetarLaNube } = await import('../../webapp/src/stock_concurrencia.js');
+    const visto = { precio_venta: 3000, costo: 1666.666667, stock_min: 2, nombre: 'PINZA' };
+    const nube = { precio_venta: 3300, costo: 1826, stock_min: 2, nombre: 'PINZA' };
+    const datos = { precio_venta: 3000, costo: 1666.666667, stock_min: 4, nombre: 'PINZA', ultima_actualizacion: 'AHORA' };
+    const r = respetarLaNube(datos, visto, nube);
+    expect(r.datos).toEqual({ stock_min: 4, nombre: 'PINZA', ultima_actualizacion: 'AHORA' });
+    expect(r.conservados.sort()).toEqual(['costo', 'precio_venta']);
+  });
+
+  it('lo tocado se escribe, y el stock nunca se filtra acá', async () => {
+    const { respetarLaNube } = await import('../../webapp/src/stock_concurrencia.js');
+    const r = respetarLaNube({ precio_venta: 3500, stock: 3 }, { precio_venta: 3000, stock: 3 }, { precio_venta: 3300, stock: 5 });
+    expect(r.datos).toEqual({ precio_venta: 3500, stock: 3 });
+  });
+
+  it('null y ausente cuentan como lo mismo; sin vista no filtra', async () => {
+    const { respetarLaNube } = await import('../../webapp/src/stock_concurrencia.js');
+    expect(respetarLaNube({ stock_max: null }, {}, { stock_max: 10 }).datos).toEqual({});
+    expect(respetarLaNube({ stock_max: null }, null, { stock_max: 10 }).datos).toEqual({ stock_max: null });
+  });
+});

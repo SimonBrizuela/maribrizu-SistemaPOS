@@ -337,6 +337,43 @@ export function aplicarPlan(update, plan) {
   return out;
 }
 
+/**
+ * Los campos que la persona no tocó no pisan a la nube.
+ *
+ * La ficha se llena con lo que el panel tiene en memoria, y al abrir el panel
+ * eso puede venir del cache local de hace semanas hasta que el listener lo pone
+ * al día: el 17-12 una pinza se veía a $3.000 y costo $1.666 con la nube en
+ * $3.300 y $1.826. Guardar sin tocar el precio lo hubiera vuelto atrás.
+ *
+ * Un campo que quedó igual a como se vio al abrir, y que en la nube ya es
+ * otro, se saca de lo que se escribe: queda el de la nube. Lo que la persona
+ * cambió se escribe siempre. El stock no pasa por acá (lo decide
+ * `resolverGuardado`), ni la marca de tiempo, ni lo que se pase en `siempre`
+ * (los pesos de un producto en dólares salen de la cotización de hoy: el
+ * panel ya los muestra recalculados y la nube tiene los de otro día).
+ *
+ * @returns {{ datos: object, conservados: string[] }}
+ */
+export function respetarLaNube(datos, visto, nube, { siempre = [] } = {}) {
+  const out = { ...datos };
+  const conservados = [];
+  if (!visto || !nube) return { datos: out, conservados };
+  for (const k of Object.keys(datos)) {
+    if (k === 'ultima_actualizacion' || CLAVES_STOCK.includes(k) || siempre.includes(k)) continue;
+    if (!_mismoValor(datos[k], visto[k])) continue;      // lo cambió la persona
+    if (_mismoValor(nube[k], visto[k])) continue;        // la nube sigue igual
+    delete out[k];
+    conservados.push(k);
+  }
+  return { datos: out, conservados };
+}
+
+function _mismoValor(a, b) {
+  const norm = v => (v === undefined ? null : v);
+  if (typeof norm(a) === 'number' && typeof norm(b) === 'number') return Math.abs(a - b) < 1e-9;
+  try { return JSON.stringify(norm(a)) === JSON.stringify(norm(b)); } catch (_) { return false; }
+}
+
 /** Si un conjunto de campos (un paso del historial) mueve stock. */
 export function tocaCamposDeStock(campos) {
   return !!campos && CLAVES_STOCK.some(k => k in campos);

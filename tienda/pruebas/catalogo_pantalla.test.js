@@ -10,7 +10,7 @@
  * en la grilla, abrir la ficha, guardar. Y sobre todo QUÉ SE ESCRIBE: el
  * producto que se tocó, con el campo que se tocó, y nada más.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const { datos } = vi.hoisted(() => ({
   datos: { porColeccion: {}, escrituras: [] },
@@ -116,6 +116,10 @@ beforeEach(() => {
 });
 
 const esperar = (ms = 0) => new Promise(r => setTimeout(r, ms));
+
+// La copia al inventario sale en segundo plano después de cerrar la ficha: se
+// espera a que termine para que no caiga en el registro de la prueba siguiente.
+afterEach(async () => { for (let i = 0; i < 20; i++) await esperar(); });
 
 /** Abre el Catálogo y espera a que termine de llenarse la tabla. */
 async function abrirCatalogo() {
@@ -524,8 +528,42 @@ describe('el borrador de la ficha', () => {
 
     expect(document.getElementById('ed_nombre')).toBeNull();
     expect(enColeccion('catalogo').at(-1).datos.precio_venta).toBe(980);
+    for (let n = 0; n < 20 && !enColeccion('inventario').length; n++) await esperar();
     expect(enColeccion('inventario').at(-1).datos.precio).toBe(980);
     expect(localStorage.getItem('cat:borrador:p2')).toBeNull();
+  });
+
+  it('lo que no se tocó no vuelve atrás a la nube si la memoria estaba vieja', async () => {
+    // El 17-12 el panel recién abierto mostraba una pinza a $3.000 con la nube
+    // en $3.300: guardar cambiando sólo el mínimo no tiene que bajar el precio.
+    await abrirCatalogo();
+    const i = datos.porColeccion.catalogo.findIndex(d => d.__id === 'p2');
+    datos.porColeccion.catalogo[i] = { ...datos.porColeccion.catalogo[i], precio_venta: 1100, costo: 500 };
+    await abrirFicha('LAPIZ FABER');
+    expect(document.getElementById('ed_precio').value).toBe('900');
+    tipear(document.getElementById('ed_stock_min'), '10');
+    document.getElementById('ed_guardar').click();
+    for (let n = 0; n < 60 && document.getElementById('ed_nombre'); n++) await esperar();
+
+    const d = enColeccion('catalogo').at(-1).datos;
+    expect(d.stock_min).toBe(10);
+    expect('precio_venta' in d).toBe(false);
+    expect('costo' in d).toBe(false);
+    for (let n = 0; n < 10; n++) await esperar();
+    const inv = enColeccion('inventario').at(-1).datos;
+    expect(inv.precio).toBe(1100);
+    expect(inv.costo).toBe(500);
+  });
+
+  it('lo que sí se tocó se escribe aunque la nube tenga otro valor', async () => {
+    await abrirCatalogo();
+    const i = datos.porColeccion.catalogo.findIndex(d => d.__id === 'p2');
+    datos.porColeccion.catalogo[i] = { ...datos.porColeccion.catalogo[i], precio_venta: 1100 };
+    await abrirFicha('LAPIZ FABER');
+    tipear(document.getElementById('ed_precio'), '1250');
+    document.getElementById('ed_guardar').click();
+    for (let n = 0; n < 60 && document.getElementById('ed_nombre'); n++) await esperar();
+    expect(enColeccion('catalogo').at(-1).datos.precio_venta).toBe(1250);
   });
 
   it('un guardado que sale bien no deja borrador', async () => {

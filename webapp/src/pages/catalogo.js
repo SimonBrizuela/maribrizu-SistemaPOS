@@ -10,7 +10,7 @@ import { avisarStockALaTienda, reflejarSiPublicado, sacarDeLaTienda, usarCatalog
   leerDocRest, escribirLote, actualizarDoc, esDocumentoYaExistente }
   from '../tienda_espejo.js';
 import { camposStockRapido, precioDesdeVariedades } from '../conjunto.js';
-import { resolverGuardado, resolverDeshacer, aplicarPlan, stockVisible, textoCarrera } from '../stock_concurrencia.js';
+import { resolverGuardado, resolverDeshacer, aplicarPlan, stockVisible, textoCarrera, respetarLaNube } from '../stock_concurrencia.js';
 import { escribirPreguntando, escribirReleyendo } from '../stock_guardar.js';
 import {
   recomputarResumenInventario, resumenEstaVencido, computarResumen,
@@ -5325,6 +5325,11 @@ export async function renderCatalogo(container, db) {
     // Y el producto como estaba al abrir: contra esto se mide si la nube se
     // movió. Copia, porque otras pantallas a veces modifican el objeto en memoria.
     const _stockVisto = esNuevo ? null : (borrador ? borrador.visto : _copiaStock(prod));
+    // El producto entero como se vio al abrir: lo que no se toque no pisa a la
+    // nube si ésta ya tiene otro valor (ver `respetarLaNube`).
+    // Un borrador recuperado trae la ficha como se vio cuando se cargó; uno
+    // viejo, sin eso, se guarda entero como antes.
+    const _fichaVista = esNuevo ? null : (borrador ? (borrador.ficha || null) : _copiaPlana(prod));
 
     overlay.querySelector('#ed_guardar').addEventListener('click', async () => {
       const btn = overlay.querySelector('#ed_guardar');
@@ -5621,7 +5626,7 @@ export async function renderCatalogo(container, db) {
       // Antes de ir a la nube, una copia en esta PC: si el guardado se cuelga
       // o falla y se cierra la pestaña, al volver a abrir el producto se ofrece
       // recuperarlo (el 12-12 se perdieron así las variedades de un cordón).
-      _guardarBorrador(esNuevo ? null : prod.doc_id, update, _stockInicial, _stockVisto);
+      _guardarBorrador(esNuevo ? null : prod.doc_id, update, _stockInicial, _stockVisto, _fichaVista);
 
       try {
         let docIdFinal;
@@ -5723,9 +5728,19 @@ export async function renderCatalogo(container, db) {
             const plan = resolverGuardado({
               inicial: _stockInicial, escrito: _stockEscrito, visto: _stockVisto, nube, decision,
             });
+            const conPlan = plan.campos ? aplicarPlan(update, plan) : update;
+            // En dólares, los pesos son la cuenta de hoy y se escriben siempre,
+            // igual que la moneda (pasar de una a otra cambia todo junto).
+            const siempre = ['moneda_costo', 'costo_usd', 'precio_usd', 'cotizacion_usada',
+              'conjunto_precio_unidad_usd'];
+            if (monedaUsd || _fichaVista?.moneda_costo === 'USD') siempre.push('costo', 'precio_venta', 'conjunto_precio_unidad', 'estado');
+            const { datos, conservados } = respetarLaNube(conPlan, _fichaVista, nube, { siempre });
+            if (conservados.length) {
+              console.info('[catalogo] la nube ya tenía otro valor y no se tocó en la ficha:', conservados.join(', '));
+            }
             return {
               plan,
-              datos: plan.campos ? aplicarPlan(update, plan) : update,
+              datos,
               movimiento: {
                 nombre: nuevoNombre || '', motivo: 'edicion_manual',
                 detalle: _detalleGuardadoStock('Ficha del producto', plan),
@@ -5770,12 +5785,15 @@ export async function renderCatalogo(container, db) {
         // ya escrito en la nube) no tiene por qué trabar la ficha.
         {
           const invDocId = String(idNumFinal);
-          const invUpdate = { ultima_actualizacion: serverTimestamp(), nombre: nuevoNombre || '' };
-          if (nuevoPrecio !== undefined) invUpdate.precio = nuevoPrecio;
+          // Lo que quedó en la nube: si un campo no se tocó y la nube tenía
+          // otro valor, ése es el que vale (no el de la ficha).
+          const quedo = { ...nubeAntes, ...escrito };
+          const invUpdate = { ultima_actualizacion: serverTimestamp(), nombre: quedo.nombre || nuevoNombre || '' };
+          if (quedo.precio_venta !== undefined) invUpdate.precio = quedo.precio_venta;
           // El stock sólo si se escribió: si no se tocó, el de inventario sigue
           // siendo el que dejó la última venta.
           if ('stock' in escrito)        invUpdate.stock  = escrito.stock;
-          if (nuevoCosto !== undefined)  invUpdate.costo  = nuevoCosto;
+          if (quedo.costo !== undefined) invUpdate.costo  = quedo.costo;
           invUpdate.id = parseInt(invDocId) || invDocId;
           actualizarDoc(db, 'inventario', invDocId, invUpdate, { crearSiFalta: true })
             .catch(e2 => console.warn('No se pudo actualizar inventario:', e2?.message || e2));
@@ -5852,12 +5870,12 @@ export async function renderCatalogo(container, db) {
 
   function _claveBorrador(docId) { return _BORRADOR_PREFIJO + (docId || 'nuevo'); }
 
-  function _guardarBorrador(docId, datos, inicial, visto) {
+  function _guardarBorrador(docId, datos, inicial, visto, ficha = null) {
     try {
       const limpio = { ...datos };
       delete limpio.ultima_actualizacion;   // serverTimestamp(): no se guarda en texto
       localStorage.setItem(_claveBorrador(docId), JSON.stringify({
-        guardadoEn: Date.now(), datos: limpio, inicial, visto,
+        guardadoEn: Date.now(), datos: limpio, inicial, visto, ficha,
       }));
     } catch (e) {
       console.warn('[catalogo] no se pudo guardar el borrador de la ficha:', e?.message || e);
@@ -5954,6 +5972,10 @@ export async function renderCatalogo(container, db) {
   // acá sólo lo que necesita la pantalla.
 
   // Copia de los campos de stock de un producto, tal como estaban en memoria.
+  function _copiaPlana(p) {
+    try { return JSON.parse(JSON.stringify(p || {})); } catch (_) { return { ...(p || {}) }; }
+  }
+
   function _copiaStock(p) {
     const out = {};
     for (const k of ['es_conjunto', 'stock', 'stock_ilimitado', 'conjunto_contenido',
