@@ -13,6 +13,7 @@ from pos_system.models.sale import Sale
 from pos_system.models.product import Product
 from pos_system.models.cash_register import CashRegister
 from pos_system.utils import medios_de_pago
+from pos_system.utils.formato import plata
 
 logger = logging.getLogger(__name__)
 
@@ -275,12 +276,12 @@ class DashboardView(QWidget):
 
         # Crear cards con íconos
         cards = [
-            ('VENTAS TOTALES',    f'${summary["total_amount"]:.2f}',         '', '#3d7a3a'),
+            ('VENTAS TOTALES',    plata(summary["total_amount"]),         '', '#3d7a3a'),
             ('Nº DE VENTAS',      str(total_sales_count),                    '', '#c1521f'),
             ('PAGO PREFERIDO',    preferred_payment,                         '', preferred_color),
-            ('TICKET PROMEDIO',   f'${summary["average_sale"]:.2f}',         '', '#c1521f'),
-            (f'EFECTIVO ({cash_count})',   f'${summary["cash_amount"]:.2f}', '', '#3d7a3a'),
-            (f'VIRTUAL ({transfer_count})',f'${summary["transfer_amount"]:.2f}','', '#c1521f'),
+            ('TICKET PROMEDIO',   plata(summary["average_sale"]),         '', '#c1521f'),
+            (f'EFECTIVO ({cash_count})',   plata(summary["cash_amount"]), '', '#3d7a3a'),
+            (f'VIRTUAL ({transfer_count})',plata(summary["transfer_amount"]),'', '#c1521f'),
             ('MÁS VENDIDO',       f'{top_name} ({top_qty})',                 '', '#c1521f'),
             ('STOCK BAJO',        str(len(low_stock)),                       '', '#a01616' if low_stock else '#3d7a3a'),
         ]
@@ -330,7 +331,7 @@ class DashboardView(QWidget):
                 h = bar.get_height()
                 if h > 0:
                     ax.text(bar.get_x() + bar.get_width() / 2, h,
-                            f'${h:.0f}', ha='center', va='bottom', fontsize=8)
+                            plata(h), ha='center', va='bottom', fontsize=8)
         else:
             ax.text(0.5, 0.5, 'Sin datos para hoy',
                     ha='center', va='center', transform=ax.transAxes, fontsize=11)
@@ -428,7 +429,7 @@ class DashboardView(QWidget):
             for bars in [bars1, bars2]:
                 for bar in bars:
                     h = bar.get_height()
-                    label = f'{int(h)}' if h < 100 else f'${h:.0f}'
+                    label = f'{int(h)}' if h < 100 else plata(h)
                     ax.text(bar.get_x() + bar.get_width() / 2, h,
                             label, ha='center', va='bottom', fontsize=8)
         else:

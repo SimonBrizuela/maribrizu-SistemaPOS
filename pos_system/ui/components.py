@@ -6,6 +6,8 @@ from PyQt5.QtWidgets import (QMessageBox, QDialog, QVBoxLayout, QHBoxLayout,
 from PyQt5.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve, pyqtSignal, QPoint
 from PyQt5.QtGui import QFont, QColor
 
+from pos_system.utils.formato import leer_plata
+
 
 class MessageBox:
     """Professional message boxes"""
@@ -128,8 +130,8 @@ class PriceInput(QFrame):
 
     def _on_text_changed(self, text):
         try:
-            self.valueChanged.emit(float(text) if text else 0.0)
-        except ValueError:
+            self.valueChanged.emit(self._a_numero(text))
+        except RuntimeError:
             pass
 
     def value(self) -> float:
@@ -147,18 +149,7 @@ class PriceInput(QFrame):
 
     @staticmethod
     def _a_numero(texto) -> float:
-        texto = str(texto or '').strip().replace(' ', '')
-        if not texto:
-            return 0.0
-        # Con coma, la coma es el decimal y los puntos son de miles ("1.500,50").
-        # Sin coma, el punto es el decimal ("3500.50"), que es como quedó
-        # guardado todo lo que ya se cargó.
-        if ',' in texto:
-            texto = texto.replace('.', '').replace(',', '.')
-        try:
-            return float(texto)
-        except ValueError:
-            return 0.0
+        return leer_plata(texto) or 0.0
 
     def setValue(self, val):
         """Establece el valor. Si val es 0 o None, deja el campo vacío."""
@@ -206,9 +197,6 @@ class PriceInput(QFrame):
     def setEnabled(self, enabled):
         super().setEnabled(enabled)
         self._edit.setEnabled(enabled)
-
-    def setReadOnly(self, ro):
-        self._edit.setReadOnly(ro)
 
     def setPrefix(self, prefix):
         """Compatibilidad con QDoubleSpinBox (ignorado visualmente, prefijo va en label externo)."""

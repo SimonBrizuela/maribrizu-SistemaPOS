@@ -26,6 +26,7 @@ from PyQt5.QtWidgets import (
 
 from pos_system.database.db_manager import DatabaseManager
 from pos_system.utils.firebase_sync import now_ar
+from pos_system.utils.formato import plata
 
 logger = logging.getLogger(__name__)
 
@@ -294,7 +295,7 @@ class NotaCreditoDialog(QDialog):
         except Exception:
             fch = str(f.get('created_at') or '')
         self.lbl_fecha_orig.setText(fch or '—')
-        self.lbl_total_orig.setText(f'${total:,.2f}')
+        self.lbl_total_orig.setText(plata(total))
         self.lbl_cae_orig.setText(cae or '—')
 
         # Calcular tipo de NC correspondiente
@@ -336,8 +337,8 @@ class NotaCreditoDialog(QDialog):
             return
         if monto > total_orig + 0.01:
             QMessageBox.warning(self, 'Monto excede el original',
-                f'El monto (${monto:,.2f}) supera el total de la factura '
-                f'original (${total_orig:,.2f}).')
+                f'El monto ({plata(monto)}) supera el total de la factura '
+                f'original ({plata(total_orig)}).')
             return
 
         motivo = self.txt_motivo.toPlainText().strip()
@@ -347,7 +348,7 @@ class NotaCreditoDialog(QDialog):
         kind = 'parcial' if es_parcial else 'total'
         resp = QMessageBox.question(
             self, 'Confirmar Nota de Crédito',
-            f'¿Emitir Nota de Crédito {kind} por ${monto:,.2f}\n'
+            f'¿Emitir Nota de Crédito {kind} por {plata(monto)}\n'
             f'sobre {tipo_orig} #{int(f.get("nro_comprobante") or 0):08d}?\n\n'
             f'Esta acción solicita CAE a AFIP y no se puede revertir.',
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No
@@ -550,7 +551,7 @@ class NotaCreditoDialog(QDialog):
         QMessageBox.information(
             self, 'Nota de Crédito emitida',
             f'NC {ctx["tipo_nc"]} #{ctx["pv"]:04d}-{nro_real:08d} '
-            f'por ${ctx["monto"]:,.2f}.\n\nCAE: {cae}\nVencimiento: {vto}'
+            f'por {plata(ctx["monto"])}.\n\nCAE: {cae}\nVencimiento: {vto}'
         )
         self.accept()
 

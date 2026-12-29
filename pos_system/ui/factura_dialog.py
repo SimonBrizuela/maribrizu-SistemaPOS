@@ -19,6 +19,7 @@ import subprocess
 import logging
 from pos_system.utils.firebase_sync import now_ar
 from pos_system.utils.afip_wsfe import iva_contenido_de
+from pos_system.utils.formato import plata
 
 logger = logging.getLogger(__name__)
 
@@ -252,7 +253,7 @@ class FacturaDialog(QDialog):
         header_lay.addWidget(title)
 
         total = self.sale.get('total_amount', 0)
-        total_lbl = QLabel(f'Total de la venta: <b>${total:,.2f}</b>')
+        total_lbl = QLabel(f'Total de la venta: <b>{plata(total)}</b>')
         total_lbl.setFont(QFont('Segoe UI', 10))
         total_lbl.setTextFormat(Qt.RichText)
         total_lbl.setStyleSheet('background: transparent;')
@@ -309,10 +310,10 @@ class FacturaDialog(QDialog):
                 subtotal = float(it.get('subtotal', 0))
                 itbl.setItem(row, 0, QTableWidgetItem(name))
                 itbl.setItem(row, 1, QTableWidgetItem(cant_str))
-                pi = QTableWidgetItem(f'${price:,.2f}')
+                pi = QTableWidgetItem(plata(price))
                 pi.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 itbl.setItem(row, 2, pi)
-                si = QTableWidgetItem(f'${subtotal:,.2f}')
+                si = QTableWidgetItem(plata(subtotal))
                 si.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 itbl.setItem(row, 3, si)
 

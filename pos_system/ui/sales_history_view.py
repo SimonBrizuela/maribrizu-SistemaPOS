@@ -62,6 +62,7 @@ _PREFETCH_THRESHOLD_ROWS = 5
 from pos_system.models.sale import Sale
 from pos_system.database.db_manager import DatabaseManager
 from pos_system.utils.pdf_generator import PDFGenerator
+from pos_system.utils.formato import plata
 
 logger = logging.getLogger(__name__)
 
@@ -566,23 +567,23 @@ class SalesHistoryView(QWidget):
                 tbl.setItem(row, 2, ptype_item)
 
                 total = sale['total_amount']
-                total_item = QTableWidgetItem(f'${total:.2f}')
+                total_item = QTableWidgetItem(plata(total))
                 total_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 total_item.setFont(_FONT_BOLD_9)
                 tbl.setItem(row, 3, total_item)
 
                 received = sale.get('cash_received', 0) or 0
                 change = sale.get('change_given', 0) or 0
-                rec_item = QTableWidgetItem(f'${received:.2f}' if received > 0 else '-')
+                rec_item = QTableWidgetItem(plata(received) if received > 0 else '-')
                 rec_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 tbl.setItem(row, 4, rec_item)
 
-                chg_item = QTableWidgetItem(f'${change:.2f}' if change > 0 else '-')
+                chg_item = QTableWidgetItem(plata(change) if change > 0 else '-')
                 chg_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 tbl.setItem(row, 5, chg_item)
 
                 discount = sale.get('discount', 0) or 0
-                disc_item = QTableWidgetItem(f'-${discount:.2f}' if discount > 0 else '-')
+                disc_item = QTableWidgetItem(f'-{plata(discount)}' if discount > 0 else '-')
                 disc_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 if discount > 0:
                     disc_item.setForeground(_COLOR_RED)
@@ -626,10 +627,10 @@ class SalesHistoryView(QWidget):
             hint = ' <span style="color:#9b958a">· bajá para cargar más</span>'
         self.summary_label.setText(
             f'<b>{count}</b> ventas{hint}  |  '
-            f'Total: <b>${self._total_sum:.2f}</b>  |  '
-            f'Efectivo: <b>${self._cash_sum:.2f}</b>  |  '
-            f'Virtual: <b>${self._transfer_sum:.2f}</b>  |  '
-            f'Promedio: <b>${avg:.2f}</b>'
+            f'Total: <b>{plata(self._total_sum)}</b>  |  '
+            f'Efectivo: <b>{plata(self._cash_sum)}</b>  |  '
+            f'Virtual: <b>{plata(self._transfer_sum)}</b>  |  '
+            f'Promedio: <b>{plata(avg)}</b>'
         )
 
     def _on_selection_changed(self):
@@ -670,14 +671,14 @@ class SalesHistoryView(QWidget):
                 dt.setItem(r, 0, QTableWidgetItem(_name))
 
                 orig_price = item.get('original_price', 0) or item.get('unit_price', 0)
-                orig_item = QTableWidgetItem(f"${orig_price:.2f}")
+                orig_item = QTableWidgetItem(plata(orig_price))
                 orig_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 if orig_price != item['unit_price']:
                     orig_item.setForeground(_COLOR_GRAY)
                     orig_item.setFont(_FONT_STRIKE_9)
                 dt.setItem(r, 1, orig_item)
 
-                price_item = QTableWidgetItem(f"${item['unit_price']:.2f}")
+                price_item = QTableWidgetItem(plata(item['unit_price']))
                 price_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 if orig_price != item['unit_price']:
                     price_item.setForeground(_COLOR_GREEN)
@@ -692,9 +693,9 @@ class SalesHistoryView(QWidget):
                 disc_val = item.get('discount_value', 0) or 0
                 if disc_amount > 0:
                     if disc_type == 'percentage':
-                        disc_text = f"-${disc_amount:.2f} ({disc_val:.0f}%)"
+                        disc_text = f"-{plata(disc_amount)} ({disc_val:.0f}%)"
                     else:
-                        disc_text = f"-${disc_amount:.2f}"
+                        disc_text = f"-{plata(disc_amount)}"
                 else:
                     disc_text = '-'
                 disc_item = QTableWidgetItem(disc_text)
@@ -703,7 +704,7 @@ class SalesHistoryView(QWidget):
                     disc_item.setForeground(_COLOR_RED)
                 dt.setItem(r, 4, disc_item)
 
-                sub_item = QTableWidgetItem(f"${item['subtotal']:.2f}")
+                sub_item = QTableWidgetItem(plata(item['subtotal']))
                 sub_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 sub_item.setFont(_FONT_BOLD_9)
                 dt.setItem(r, 5, sub_item)
@@ -763,7 +764,7 @@ class SalesHistoryView(QWidget):
 
         QMessageBox.information(self, 'Venta actualizada',
             f"Venta #{self._current_sale_id} actualizada.\n"
-            f"Nuevo total: ${updated['total_amount']:.2f}\n"
+            f"Nuevo total: {plata(updated['total_amount'])}\n"
             f"Pago: {_ETIQUETA_PAGO.get(updated['payment_type'], 'Transferencia')}")
 
     def _facturar_current_sale(self):
@@ -982,12 +983,12 @@ class EditSaleDialog(QDialog):
             self.table.setCellWidget(row, 2, wrap)
 
             disc = float(it.get('discount_amount') or 0)
-            disc_item = QTableWidgetItem(f"${disc:.2f}" if disc else '-')
+            disc_item = QTableWidgetItem(plata(disc) if disc else '-')
             disc_item.setTextAlignment(Qt.AlignCenter)
             disc_item.setFlags(disc_item.flags() & ~Qt.ItemIsEditable)
             self.table.setItem(row, 3, disc_item)
 
-            sub_lbl = QTableWidgetItem(f"${float(it.get('subtotal') or 0):.2f}")
+            sub_lbl = QTableWidgetItem(plata(float(it.get('subtotal') or 0)))
             sub_lbl.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             sub_lbl.setFlags(sub_lbl.flags() & ~Qt.ItemIsEditable)
             self.table.setItem(row, 4, sub_lbl)
@@ -1055,9 +1056,9 @@ class EditSaleDialog(QDialog):
             sub = float(spin.value()) * qty
             if sub < 0:
                 sub = 0.0
-            self.table.item(row, 4).setText(f"${sub:.2f}")
+            self.table.item(row, 4).setText(plata(sub))
             total += sub
-        self.total_lbl.setText(f"${total:.2f}")
+        self.total_lbl.setText(plata(total))
 
     def _on_accept(self):
         updates = []

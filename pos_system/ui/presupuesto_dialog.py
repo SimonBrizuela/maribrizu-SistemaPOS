@@ -5,6 +5,7 @@ from PyQt5.QtWidgets import (
 )
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QFont
+from pos_system.utils.formato import plata
 
 
 class PresupuestoDialog(QDialog):
@@ -42,7 +43,7 @@ class PresupuestoDialog(QDialog):
 
         sub = QLabel(
             f"Se asignará el número <b>P-{self._numero:05d}</b> · "
-            f"{self._items_count} items · Total <b>${self._total:,.2f}</b>"
+            f"{self._items_count} items · Total <b>{plata(self._total)}</b>"
             .replace(',', '#').replace('.', ',').replace('#', '.')
         )
         sub.setStyleSheet('color:#65676b; font-size:12px;')

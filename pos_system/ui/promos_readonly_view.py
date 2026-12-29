@@ -10,6 +10,7 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtGui import QFont, QColor
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal
 import threading
+from pos_system.utils.formato import plata
 
 
 class PromosReadOnlyView(QWidget):
@@ -161,7 +162,7 @@ class PromosReadOnlyView(QWidget):
             if tipo_raw in ('porcentaje', 'percentage'):
                 desc_txt = f'{dval:.0f}% off'
             elif tipo_raw in ('fijo', 'fixed'):
-                desc_txt = f'-${dval:,.0f}'
+                desc_txt = f'-{plata(dval)}'
             elif tipo_raw == '2x1':
                 desc_txt = '2x1'
             elif tipo_raw == 'nxm':

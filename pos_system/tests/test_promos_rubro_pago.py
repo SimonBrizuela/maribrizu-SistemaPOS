@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
+from pos_system.utils.formato import plata  # noqa: E402
 from pos_system.utils.promos import (  # noqa: E402
     aplicar_descuentos_por_pago, descuentos_por_pago, medios_del_pago,
     mejor_promo_linea, normalizar_rubro, promo_match_key, promo_vale_con_pago,
@@ -196,7 +197,7 @@ def test_cobrar_cambia_el_total_segun_el_medio(app):
         # Arranca en efectivo: ya viene con el 10% de la juguetería.
         assert dlg.payment_type == 'cash'
         assert dlg.total == pytest.approx(total - 3820.0)
-        assert dlg.total_lbl.text() == f'${total - 3820.0:,.2f}'
+        assert dlg.total_lbl.text() == plata(total - 3820.0)
         assert not dlg._promo_pago_lbl.isHidden()
         assert 'JUGUETERIA' in dlg._promo_pago_lbl.text()
 
@@ -216,7 +217,7 @@ def test_cobrar_cambia_el_total_segun_el_medio(app):
         assert dlg.change_given == pytest.approx(50000 - (total - 3820.0))
         assert dlg.cart[0]['promo_id'] == 'PROMO_JUG'
         assert dlg.descuento_pago_monto == pytest.approx(3820.0)
-        assert dlg.descuento_pago_detalle == 'JUGUETERIA: -$3,820.00'
+        assert dlg.descuento_pago_detalle == 'JUGUETERIA: -$3.820'
     finally:
         dlg.deleteLater()
 

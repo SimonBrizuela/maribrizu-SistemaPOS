@@ -24,12 +24,14 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtCore import Qt, QSize, QTimer
 from PyQt5.QtGui import QFont
 
+from pos_system.utils.formato import leer_plata, numero_ar
+
 # Los que más se repiten en el mostrador. Se pueden pisar escribiendo cualquier
 # otro nombre: la idea es ahorrar tipeo, no encorsetar.
 SUGERENCIAS = ['Jubilados', 'Docente', 'Cliente de la casa', 'Mayorista', 'Efectivo']
 
 def _money(n):
-    return f'{float(n or 0):,.2f}'.replace(',', 'X').replace('.', ',').replace('X', '.')
+    return numero_ar(n)
 
 
 # El redondeo saca la colita del total, no regala el ticket. Sin este freno un
@@ -499,7 +501,7 @@ class DescuentoDialog(QDialog):
 
     def _precargar(self, actual):
         self.nombre_input.setText(actual.get('nombre') or '')
-        self.valor_input.setText(f"{float(actual.get('valor') or 0):g}")
+        self.valor_input.setText(numero_ar(actual.get('valor')))
         if (actual.get('tipo') or '') == 'monto':
             self.rb_monto.setChecked(True)
         filas = actual.get('filas')
@@ -622,11 +624,7 @@ class DescuentoDialog(QDialog):
                 if self.lista.topLevelItem(i).checkState(0) == Qt.Checked]
 
     def _valor(self):
-        txt = (self.valor_input.text() or '').strip().replace(',', '.')
-        try:
-            return max(0.0, float(txt))
-        except ValueError:
-            return 0.0
+        return leer_plata(self.valor_input.text()) or 0.0
 
     def _redondea(self):
         return bool(self.redondear_btn.isChecked())

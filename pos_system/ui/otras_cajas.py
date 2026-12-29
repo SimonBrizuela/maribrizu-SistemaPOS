@@ -26,6 +26,7 @@ from PyQt5.QtWidgets import (QAbstractItemView, QDialog, QFrame, QGridLayout,
 
 from pos_system.models import carrito_vivo as reglas
 from pos_system.ui.theme import COLORS as _T
+from pos_system.utils.formato import numero_ar
 
 BEIGE = '#e5dcc8'
 BEIGE_HOVER = '#d7cab2'
@@ -33,10 +34,7 @@ MONO = "'JetBrains Mono', Consolas, monospace"
 
 
 def fmt_money(n) -> str:
-    n = float(n or 0)
-    if round(n, 2) == int(round(n, 2)):
-        return f"{int(round(n)):,}"
-    return f"{n:,.2f}"
+    return numero_ar(n)
 
 
 def fmt_qty(q) -> str:

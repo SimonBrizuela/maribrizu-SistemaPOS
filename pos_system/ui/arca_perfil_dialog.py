@@ -9,6 +9,7 @@ from PyQt5.QtWidgets import (
 )
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QFont
+from pos_system.utils.formato import plata
 
 
 class ArcoPerfilDialog(QDialog):
@@ -56,7 +57,7 @@ class ArcoPerfilDialog(QDialog):
         main.setContentsMargins(20, 18, 20, 18)
 
         # ── Total ─────────────────────────────────────────────────────────────
-        header = QLabel(f'${self.total:,.2f}')
+        header = QLabel(plata(self.total))
         header.setFont(QFont('Segoe UI', 22, QFont.Bold))
         header.setAlignment(Qt.AlignCenter)
         header.setStyleSheet('color: #1c1c1e;')

@@ -339,9 +339,9 @@ class TestLasListasDeLaPantalla:
             for c in range(ventas.products_table.columnCount())
             if ventas.products_table.item(f, c)
         )
-        assert '54300' in texto
-        assert '49000' not in texto
-        assert '3500' in texto           # el de pesos, intacto
+        assert '54.300' in texto
+        assert '49.000' not in texto
+        assert '3.500' in texto           # el de pesos, intacto
 
     def test_sin_cotizacion_la_grilla_muestra_lo_ultimo_conocido(self, app, ventas, local, sin_dolar):
         ventas._populate_products_table([dict(local['usd'])])
@@ -352,7 +352,7 @@ class TestLasListasDeLaPantalla:
             for c in range(ventas.products_table.columnCount())
             if ventas.products_table.item(f, c)
         )
-        assert '49000' in texto
+        assert '49.000' in texto
 
     def test_la_fila_guarda_el_producto_ya_convertido(self, app, ventas, local, dolar):
         # De esa fila sale el producto al carrito: si guardara el viejo, el

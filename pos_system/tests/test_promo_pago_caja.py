@@ -149,7 +149,7 @@ def test_con_debito_se_cobra_a_precio_de_lista(caja, monkeypatch):
     vistos = cobrar_con(vista, monkeypatch, 'transfer', 'T. DEBITO')
     assert vistos['total'] == pytest.approx(22600)
     # El cartel le avisa al cajero cuánto ahorraría en efectivo.
-    assert '1,910.00 pagando en efectivo o transferencia' in vistos['cartel']
+    assert '$1.910 pagando en efectivo o transferencia' in vistos['cartel']
     venta, items = ultima_venta(base)
     assert venta['total_amount'] == pytest.approx(22600)
     assert venta['payment_type'] == 'transfer'

@@ -13,6 +13,7 @@ import json
 import subprocess
 import platform
 import logging
+import threading
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +22,7 @@ from pos_system.models.conjunto import total_variedad
 from pos_system.models.sale import Sale
 from pos_system.models.cash_register import CashRegister
 from pos_system.models.promotion import Promotion
+from pos_system.utils.formato import leer_plata, numero_ar, plata
 from pos_system.utils.promos import (
     promo_match_key as _promo_match_key_pura,
     promo_min_override as _promo_min_override_pura,
@@ -90,11 +92,8 @@ def _marca_de_dolar(product):
 
 def _fmt_money(n):
     """Formatea monto: entero sin decimales, con decimales muestra hasta 2.
-    100 -> '100', 100.5 -> '100.50', 100.555 -> '100.56'."""
-    n = float(n or 0)
-    if round(n, 2) == int(round(n, 2)):
-        return f"{int(round(n)):,}"
-    return f"{n:,.2f}"
+    100 -> '100', 1500.5 -> '1.500,50'."""
+    return numero_ar(n)
 
 
 # ── Stock para el buscador ────────────────────────────────────────────────
@@ -517,7 +516,7 @@ class ProductSearchDialog(QDialog):
         total_lbl.setFont(QFont('Segoe UI', 10, QFont.Bold))
         total_lbl.setStyleSheet('color:#9b958a; background:transparent; border:none;')
         tl.addWidget(total_lbl)
-        self.dialog_total_amount = QLabel('$0.00')
+        self.dialog_total_amount = QLabel('$0')
         self.dialog_total_amount.setFont(QFont('Segoe UI', 18, QFont.Bold))
         self.dialog_total_amount.setStyleSheet('color:#3d7a3a; background:transparent; border:none;')
         self.dialog_total_amount.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -580,7 +579,7 @@ class ProductSearchDialog(QDialog):
         if cart_items:
             self.cart_list.scrollToBottom()
 
-        total_str = f'${total:,.2f}'
+        total_str = plata(total)
         font_size = 18 if len(total_str) <= 10 else (15 if len(total_str) <= 13 else 12)
         self.dialog_total_amount.setFont(QFont('Segoe UI', font_size, QFont.Bold))
         self.dialog_total_amount.setText(total_str)
@@ -818,7 +817,7 @@ class ProductSearchDialog(QDialog):
             if is_mp and mp_kind == 'madre':
                 price_item = QTableWidgetItem('—')
             else:
-                price_item = QTableWidgetItem(f"${float(p.get('price', 0)):,.2f}")
+                price_item = QTableWidgetItem(plata(float(p.get('price', 0))))
             price_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             if is_mp:
                 price_item.setBackground(row_bg)
@@ -965,7 +964,7 @@ class PendingPreviewDialog(QDialog):
             f" letter-spacing:0.6px; background:transparent; border:none;"
         )
         trow.addWidget(tl)
-        tv = QLabel(f"${total:,.2f}")
+        tv = QLabel(plata(total))
         tv.setStyleSheet(
             f"color:{_T['text']}; font-size:22px; font-weight:700; margin-left:10px;"
             f" background:transparent; border:none;"
@@ -1072,6 +1071,12 @@ class SalesView(QWidget):
         # Catálogo completo en memoria para búsqueda fuzzy (igual que la webapp).
         # Se carga lazy y se invalida con inventory_updated/refresh_data.
         self._catalog_cache = None       # list[dict] o None si hay que recargar
+        self._catalog_version = 0
+        self._catalog_lock = threading.Lock()
+        self._catalog_timer = QTimer(self)
+        self._catalog_timer.setSingleShot(True)
+        self._catalog_timer.setInterval(600)
+        self._catalog_timer.timeout.connect(self._precalentar_catalogo)
         self._catalog_haystack = None    # list[str] paralelo al cache, ya normalizado
         # Cache de promociones de Firebase (actualizadas en tiempo real)
         self._firebase_promos = []
@@ -1132,7 +1137,7 @@ class SalesView(QWidget):
         self._firebase_sync_timer.start()
 
     def _firebase_full_sync(self):
-        """Lectura única de Firebase: promos, rubros, inventario y productos remotos."""
+        """Lectura única de Firebase: promociones. Precios y stock llegan por su listener."""
         import logging as _log
         try:
             from pos_system.utils.firebase_sync import get_firebase_sync, init_firebase_sync
@@ -1150,119 +1155,8 @@ class SalesView(QWidget):
             except Exception as e:
                 _log.getLogger(__name__).warning(f"Error sync promos: {e}")
 
-            # 2. Rubros
-            try:
-                rubros = fb.download_rubros()
-                if rubros:
-                    QTimer.singleShot(0, lambda r=rubros: self._on_firebase_rubros_change(r))
-            except Exception as e:
-                _log.getLogger(__name__).warning(f"Error sync rubros: {e}")
-
-            # 3. Solo precios actualizados (mucho menos lecturas que download_products completo)
-            try:
-                precios = fb.download_precios_actualizados()
-                if precios:
-                    QTimer.singleShot(0, lambda p=precios: self._on_firebase_inventory_change(p))
-            except Exception as e:
-                _log.getLogger(__name__).warning(f"Error sync precios: {e}")
-
         except Exception as e:
             _log.getLogger(__name__).debug(f"Firebase sync no disponible: {e}")
-
-    def _on_firebase_rubros_change(self, rubros: list):
-        """Callback cuando Firebase actualiza los rubros — sincroniza a la BD y recarga botones."""
-        try:
-            self.db.sync_rubros_from_firebase(rubros)
-        except Exception as e:
-            import logging
-            logging.getLogger(__name__).warning(f"Error sincronizando rubros Firebase: {e}")
-        QTimer.singleShot(0, self._load_rubro_buttons)
-
-    def _on_firebase_inventory_change(self, products: list):
-        """Callback de Firebase — se llama desde hilo de red; emite señal al hilo principal."""
-        import logging
-        log = logging.getLogger(__name__)
-        try:
-            for p in products:
-                pid  = p.get('id') or p.get('product_id')
-                nombre = str(p.get('nombre') or p.get('name') or '').strip()
-                new_stock = p.get('stock')
-                new_price = p.get('precio') or p.get('price')
-
-                if new_stock is None and new_price is None:
-                    continue  # No hay datos útiles
-
-                local = None
-                # 1. Buscar por ID numérico (más confiable)
-                if pid:
-                    try:
-                        local = self.product_model.get_by_id(int(pid))
-                    except Exception:
-                        pass
-                # 2. Fallback: buscar por nombre exacto
-                if not local and nombre:
-                    results = self.db.execute_query(
-                        "SELECT * FROM products WHERE UPPER(name) = UPPER(?) LIMIT 1",
-                        (nombre,)
-                    )
-                    local = results[0] if results else None
-
-                if not local:
-                    continue
-
-                update_kwargs = {}
-                if new_stock is not None and int(new_stock) != local.get('stock', 0):
-                    update_kwargs['stock'] = int(new_stock)
-                if new_price is not None and abs(float(new_price) - local.get('price', 0)) > 0.001:
-                    update_kwargs['price'] = float(new_price)
-
-                # También actualizar barcode si lo trae Firebase y el local no lo tiene
-                fb_barcode = str(p.get('barcode') or p.get('codigo') or p.get('cod_barra') or '').strip()
-                if fb_barcode and not local.get('barcode'):
-                    update_kwargs['barcode'] = fb_barcode
-
-                if update_kwargs:
-                    self.product_model.update(local['id'], **update_kwargs)
-                    log.info(f"Firebase: actualizado '{local['name']}' → {update_kwargs}")
-
-        except Exception as e:
-            import logging as _l
-            _l.getLogger(__name__).warning(f"Error aplicando cambios de inventario Firebase: {e}")
-        # Refrescar UI en el hilo principal
-        self.inventory_updated.emit()
-
-    def _on_firebase_promos_change(self, promociones: list):
-        """Callback cuando Firebase actualiza las promociones — actualiza el cache local."""
-        self._firebase_promos = promociones
-        import logging
-        logging.getLogger(__name__).info(f"Firebase: cache de promociones actualizado ({len(promociones)} promos).")
-
-    def _on_remote_product_change(self, action: str, product_data: dict):
-        """Callback cuando la web crea/modifica un producto en 'productos_remotos'."""
-        try:
-            nombre = product_data.get('nombre') or product_data.get('name', '')
-            precio = float(product_data.get('precio') or product_data.get('price') or 0)
-            stock = int(product_data.get('stock') or 0)
-            categoria = product_data.get('categoria') or product_data.get('category') or ''
-            barcode = str(product_data.get('barcode') or product_data.get('codigo') or '')
-            if not nombre or precio <= 0:
-                return
-            if action in ('added', 'modified'):
-                existing = self.product_model.get_by_barcode(barcode) if barcode else None
-                if existing:
-                    self.product_model.update(existing['id'], price=precio, stock=stock, category=categoria)
-                else:
-                    # Solo crear si no existe por nombre
-                    results = self.product_model.get_all(search=nombre)
-                    if not results:
-                        self.product_model.create({
-                            'name': nombre, 'price': precio, 'stock': stock,
-                            'category': categoria, 'barcode': barcode,
-                        })
-        except Exception as e:
-            import logging
-            logging.getLogger(__name__).warning(f"Error aplicando producto remoto: {e}")
-        self.inventory_updated.emit()
 
     def open_pdf(self, pdf_path):
         """Abre un PDF con el visor predeterminado del sistema"""
@@ -1512,7 +1406,7 @@ class SalesView(QWidget):
             f" font-size:10px; font-weight:700; letter-spacing:0.6px;"
         )
         col.addWidget(total_lbl)
-        self.total_amount_label = QLabel('$0.00')
+        self.total_amount_label = QLabel('$0')
         self.total_amount_label.setStyleSheet(
             f"color:{_T['text']}; background:transparent; border:none;"
             f" font-size:30px; font-weight:700;"
@@ -1764,16 +1658,21 @@ class SalesView(QWidget):
         # Refresh inmediato + cada 10s (Firebase puede tardar varios segundos en
         # inicializarse en el thread de fondo, por eso reintentamos)
         QTimer.singleShot(800,  self._refresh_estado_card)
-        QTimer.singleShot(3000, self._refresh_estado_card)
-        QTimer.singleShot(8000, self._refresh_estado_card)
+        QTimer.singleShot(3000, self._refresh_estado_conexion)
+        QTimer.singleShot(8000, self._refresh_estado_conexion)
         self._estado_timer = QTimer(self)
-        self._estado_timer.timeout.connect(self._refresh_estado_card)
+        self._estado_timer.timeout.connect(self._refresh_estado_conexion)
         self._estado_timer.start(10_000)
+        # El stock cambia con las ventas, no con el reloj: cada minuto alcanza.
+        self._estado_stock_timer = QTimer(self)
+        self._estado_stock_timer.timeout.connect(self._refresh_estado_stock)
+        self._estado_stock_timer.start(60_000)
         return card
 
     def _estado_row(self, color, txt):
         from pos_system.ui.theme import COLORS as _T
         w = QWidget()
+        w.setStyleSheet('background:transparent;')
         h = QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(6)
         d = QLabel('●')
         d.setStyleSheet(f"color:{color}; font-size:12px; background:transparent; border:none;")
@@ -1784,6 +1683,10 @@ class SalesView(QWidget):
         return w
 
     def _refresh_estado_card(self):
+        self._refresh_estado_conexion()
+        self._refresh_estado_stock()
+
+    def _refresh_estado_conexion(self):
         from pos_system.ui.theme import COLORS as _T
         try:
             from pos_system.utils.firebase_sync import get_firebase_sync
@@ -1804,14 +1707,14 @@ class SalesView(QWidget):
                     f" background:transparent; border:none;")
         except Exception:
             pass
+
+    def _refresh_estado_stock(self):
+        from pos_system.ui.theme import COLORS as _T
         try:
-            low = self.product_model.get_low_stock(threshold=3) or []
-            # Excluir vinculados: su stock no es propio (se repone el producto
-            # fuente, que ya aparece acá por su cuenta si está bajo).
-            real_low = [p for p in low if (p.get('stock') or 0) > 0 and not has_links(p)]
-            if real_low:
+            bajos = self.product_model.contar_stock_bajo(threshold=3)
+            if bajos:
                 self._estado_stock_lbl._dot.setStyleSheet(f"color:{_T['warning']}; font-size:12px; background:transparent; border:none;")
-                self._estado_stock_lbl._txt.setText(f'{len(real_low)} con stock bajo')
+                self._estado_stock_lbl._txt.setText(f'{bajos} con stock bajo')
             else:
                 self._estado_stock_lbl._dot.setStyleSheet(f"color:{_T['success']}; font-size:12px; background:transparent; border:none;")
                 self._estado_stock_lbl._txt.setText('Stock OK')
@@ -3710,6 +3613,26 @@ class SalesView(QWidget):
         """
         if self._catalog_cache is not None:
             return
+        with self._catalog_lock:
+            # Si se estaba armando en segundo plano, ya quedó listo al soltar.
+            while self._catalog_cache is None:
+                version = self._catalog_version
+                cache, haystacks = self._armar_catalogo()
+                # Si el catálogo cambió mientras se leía, se arma de nuevo.
+                if version == self._catalog_version:
+                    self._catalog_haystack = haystacks
+                    self._catalog_cache = cache
+
+    def _precalentar_catalogo(self):
+        """Rearma el catálogo en otro hilo, para que la próxima búsqueda no espere."""
+        def _do():
+            try:
+                self._ensure_catalog_cache()
+            except Exception:
+                logging.getLogger(__name__).debug('Catálogo: no se pudo precargar', exc_info=True)
+        threading.Thread(target=_do, daemon=True, name='catalogo').start()
+
+    def _armar_catalogo(self):
         try:
             products = self.db.execute_query(
                 "SELECT * FROM products ORDER BY is_favorite DESC, name ASC"
@@ -3816,46 +3739,14 @@ class SalesView(QWidget):
                     haystacks[-1], *extra_hay,
                 ])))
 
-        self._catalog_cache = cache
-        self._catalog_haystack = haystacks
+        return cache, haystacks
 
     def _invalidate_catalog_cache(self):
         """Marca el cache como desactualizado para que se recargue en la próxima búsqueda."""
+        self._catalog_version += 1
         self._catalog_cache = None
         self._catalog_haystack = None
-
-    def _do_search_debounced(self):
-        """Búsqueda en memoria estilo webapp/catálogo: AND de substrings sobre todos
-        los campos concatenados, sin LIMIT y siempre global (ignora rubro seleccionado).
-
-        Si AND no devuelve nada, intenta fallback fuzzy con tolerancia a typos.
-        """
-        text = self.barcode_field.text().strip()
-        if len(text) < 1:
-            self._hide_suggestions()
-            if not self._selected_category and not self.favorites_btn.isChecked():
-                self.products_table.clearSpans()
-                self.products_table.setRowCount(0)
-                self._all_products = []
-            return
-        self._ensure_catalog_cache()
-        cache = self._catalog_cache or []
-        haystacks = self._catalog_haystack or []
-        words = [w for w in self._norm_search(text).split() if w]
-        matches = []
-        if words:
-            # AND de substrings — idéntico a fuzzyMatch() de webapp/catalogo.js
-            for i, hs in enumerate(haystacks):
-                if all(w in hs for w in words):
-                    matches.append(cache[i])
-        # Fallback fuzzy (typos) solo si AND no encontró nada
-        if not matches:
-            try:
-                matches = self._fuzzy_typo_search(text, limit=500)
-            except Exception:
-                matches = []
-        self._all_products = matches
-        self._populate_products_table(matches)
+        self._catalog_timer.start()
 
     def _auto_open_search_dialog(self):
         """Abre el diálogo de búsqueda ampliada si no está ya abierto."""
@@ -4336,7 +4227,7 @@ class SalesView(QWidget):
             self.products_table.setItem(row, 2, barcode_item)
 
             # Col 3: Precio
-            price_item = QTableWidgetItem(f'${product["price"]:.2f}')
+            price_item = QTableWidgetItem(plata(product["price"]))
             price_item.setFont(QFont('Segoe UI', 10, QFont.Bold))
             price_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             self.products_table.setItem(row, 3, price_item)
@@ -4687,7 +4578,7 @@ class SalesView(QWidget):
             if dtype == 'percentage':
                 promo_label = f'-{dval:.0f}%'
             elif dtype == 'fixed':
-                promo_label = f'-${dval:.2f}'
+                promo_label = f'-{plata(dval)}'
 
         return {
             'unit_price':      round(unit_price, 4),
@@ -4988,7 +4879,7 @@ class SalesView(QWidget):
                 sub = QLabel(f"<span style='color:{_T['accent']};'>● {tag}</span>"
                              f"  <span style='color:{_T['text_muted']};'>·</span>"
                              f"  <b style='color:{_T['accent']};font-family:\"JetBrains Mono\",Consolas,monospace;'>"
-                             f"-${disc_total:,.0f}</b>")
+                             f"-{plata(disc_total)}</b>")
                 sub.setStyleSheet(f"font-size:10px; background:transparent; border:none;")
                 sub.setToolTip(promo_label or 'Descuento aplicado')
                 wl.addWidget(n); wl.addWidget(sub); wl.addStretch(1)
@@ -5130,7 +5021,7 @@ class SalesView(QWidget):
         total = round(total - desc_manual, 2)
 
         # Total con ahorro si aplica — ajustar fuente según longitud del monto
-        total_str = f'${total:,.2f}'
+        total_str = plata(total)
         font_size = 24 if len(total_str) <= 10 else (20 if len(total_str) <= 13 else 17)
         # "Ahorro" suma solo descuentos por promo real. Precios editados a
         # mano no entran — el cajero ya lo cambió a propósito.
@@ -5145,14 +5036,14 @@ class SalesView(QWidget):
             _nom_desc = (self.descuento_manual or {}).get('nombre') or 'Descuento'
             self.total_amount_label.setText(
                 f'<span style="font-size:12px;color:#a01616;font-weight:normal;">'
-                f'{_nom_desc}: −${desc_manual:,.2f}</span><br>'
+                f'{_nom_desc}: −{plata(desc_manual)}</span><br>'
                 f'<b style="color:#3d7a3a;font-size:{font_size}px;">{total_str}</b>'
             )
             self.total_amount_label.setTextFormat(Qt.RichText)
         elif total_discount > 0:
             self.total_amount_label.setText(
                 f'<span style="font-size:12px;color:#3d7a3a;font-weight:normal;">'
-                f'Ahorro: ${total_discount:,.2f}</span><br>'
+                f'Ahorro: {plata(total_discount)}</span><br>'
                 f'<b style="color:#3d7a3a;font-size:{font_size}px;">{total_str}</b>'
             )
             self.total_amount_label.setTextFormat(Qt.RichText)
@@ -5210,7 +5101,7 @@ class SalesView(QWidget):
                 continue
             cond = f"{float(p.get('valor') or 0):g}% " if p.get('tipo') == 'percentage' else ''
             lineas.append(f"<b>{p.get('nombre') or 'Promo'}</b> · {cond}pagando en "
-                          f"{_texto_medios_pago(p)}: <b>-${ahorro:,.0f}</b>")
+                          f"{_texto_medios_pago(p)}: <b>-{plata(ahorro)}</b>")
         if not lineas:
             return ''
         return '<br>'.join(lineas) + '<br><i>Se descuenta solo en Cobrar al elegir el medio.</i>'
@@ -5247,12 +5138,12 @@ class SalesView(QWidget):
                 f'{label}</span> '
                 f'<span style="color:{_T["text_muted"]};">·</span> '
                 f'<span style="color:{_T["accent"]};font-family:\'JetBrains Mono\',Consolas,monospace;">'
-                f'-${disc:,.0f}</span>'
+                f'-{plata(disc)}</span>'
             )
         if active_lines:
             header = (
                 f'<span style="color:{_T["accent"]};font-weight:700;">'
-                f'PROMOS APLICADAS · ahorrás ${total_savings:,.0f}</span>'
+                f'PROMOS APLICADAS · ahorrás {plata(total_savings)}</span>'
             )
             hints.append(header + '<br>' + '<br>'.join(active_lines))
 
@@ -5328,11 +5219,11 @@ class SalesView(QWidget):
                     desc_txt = '2x1'
                 elif tipo == 'bundle':
                     valor = fb_promo.get('valor', 0)
-                    desc_txt = f'pack ${valor:.0f}'
+                    desc_txt = f'pack {plata(valor)}'
                 elif tipo == 'percentage':
                     desc_txt = f'{fb_promo.get("valor", 0):.0f}% off'
                 elif tipo == 'fixed':
-                    desc_txt = f'${fb_promo.get("valor", 0):.0f} de descuento'
+                    desc_txt = f'{plata(fb_promo.get("valor", 0))} de descuento'
                 else:
                     desc_txt = nombre_promo
 
@@ -5502,7 +5393,7 @@ class SalesView(QWidget):
                 f"<span style='color:{_T['accent']};'>● {tag}</span>"
                 f"  <span style='color:{_T['text_muted']};'>·</span>"
                 f"  <b style='color:{_T['accent']};font-family:\"JetBrains Mono\",Consolas,monospace;'>"
-                f"-${disc_total:,.0f}</b>"
+                f"-{plata(disc_total)}</b>"
             )
             sub.setStyleSheet(f"font-size:10px; background:transparent; border:none;")
             sub.setToolTip(promo_label or 'Descuento aplicado')
@@ -5669,7 +5560,7 @@ class SalesView(QWidget):
         monto = self._descuento_total() if monto is None else monto
         nombre = (self.descuento_manual or {}).get('nombre') or ''
         if monto > 0 and nombre:
-            btn.setText(f'F6   {nombre[:16]}   −${monto:,.2f}')
+            btn.setText(f'F6   {nombre[:16]}   −{plata(monto)}')
             btn.setStyleSheet(
                 f"QPushButton {{ text-align:left; padding:4px 10px;"
                 f" background:{_T['accent']}; color:#ffffff;"
@@ -5744,7 +5635,7 @@ class SalesView(QWidget):
         total_items = sum(float(item['quantity']) for item in self.cart)
         items_str = _fmt_qty(total_items)
         self.items_count_lbl.setText(f'{items_str} item{"s" if total_items != 1 else ""}')
-        total_str = f'${total:,.2f}'
+        total_str = plata(total)
         font_size = 24 if len(total_str) <= 10 else (20 if len(total_str) <= 13 else 17)
         # "Ahorro" suma solo descuentos por promo real. Precios editados a
         # mano no entran — el cajero ya lo cambió a propósito.
@@ -5759,14 +5650,14 @@ class SalesView(QWidget):
             _nom_desc = (self.descuento_manual or {}).get('nombre') or 'Descuento'
             self.total_amount_label.setText(
                 f'<span style="font-size:12px;color:#a01616;font-weight:normal;">'
-                f'{_nom_desc}: −${desc_manual:,.2f}</span><br>'
+                f'{_nom_desc}: −{plata(desc_manual)}</span><br>'
                 f'<b style="color:#3d7a3a;font-size:{font_size}px;">{total_str}</b>'
             )
             self.total_amount_label.setTextFormat(Qt.RichText)
         elif total_discount > 0:
             self.total_amount_label.setText(
                 f'<span style="font-size:12px;color:#3d7a3a;font-weight:normal;">'
-                f'Ahorro: ${total_discount:,.2f}</span><br>'
+                f'Ahorro: {plata(total_discount)}</span><br>'
                 f'<b style="color:#3d7a3a;font-size:{font_size}px;">{total_str}</b>'
             )
             self.total_amount_label.setTextFormat(Qt.RichText)
@@ -5963,7 +5854,7 @@ class SalesView(QWidget):
         else:
             lbl = QLabel(
                 f'<b>{item["product_name"]}</b><br>'
-                f'<span style="color:#6f6a5d;font-size:11px;">Precio actual: ${current_price:,.0f}</span>'
+                f'<span style="color:#6f6a5d;font-size:11px;">Precio actual: {plata(current_price)}</span>'
             )
         lbl.setWordWrap(True)
         layout.addWidget(lbl)
@@ -6017,8 +5908,8 @@ class SalesView(QWidget):
                 base = price_spin.value()
                 disc = max(0.0, (base - eff) * qty_)
                 total_lbl.setText(
-                    f'Subtotal: <b>${qty_ * eff:,.2f}</b>'
-                    f'  ·  Ahorro: ${disc:,.2f}'
+                    f'Subtotal: <b>{plata(qty_ * eff)}</b>'
+                    f'  ·  Ahorro: {plata(disc)}'
                 )
             _refresh_total()
 
@@ -6210,7 +6101,7 @@ class SalesView(QWidget):
         QMessageBox.information(
             self, 'Presupuesto generado',
             f'Se generó el presupuesto <b>P-{pres["numero"]:05d}</b>\n\n'
-            f'Total: ${pres["total"]:,.2f}\n'
+            f'Total: {plata(pres["total"])}\n'
             f'Válido hasta: {pres["fecha_validez"]}'
         )
 
@@ -6351,7 +6242,7 @@ class SalesView(QWidget):
         # El nombre del descuento va en la nota de la factura: ARCA recibe solo
         # totales, así que es la única forma de que quede escrito el por qué.
         if desc_manual_nombre and desc_manual_monto > 0:
-            detalle_desc = f'Descuento {desc_manual_nombre}: -${desc_manual_monto:,.2f}'
+            detalle_desc = f'Descuento {desc_manual_nombre}: -{plata(desc_manual_monto)}'
             nota_factura = f'{nota_factura} · {detalle_desc}'.strip(' ·') if nota_factura else detalle_desc
         if desc_pago_detalle and desc_pago_monto > 0:
             nota_factura = (f'{nota_factura} · {desc_pago_detalle}'.strip(' ·')
@@ -6738,13 +6629,7 @@ class SalesView(QWidget):
         inp.setFocus()
         if dlg.exec_() != QDialog.Accepted:
             return None
-        txt = inp.text().strip().replace(',', '.')
-        if not txt:
-            return None
-        try:
-            return float(txt)
-        except ValueError:
-            return None
+        return leer_plata(inp.text())
 
     def _emit_factura_varios_2(self):
         """Flujo exclusivo para items Varios 2: factura AFIP directa,
@@ -6810,7 +6695,7 @@ class SalesView(QWidget):
         if accepted and fac_dlg.pdf_path:
             resp = QMessageBox.question(
                 self, 'Factura emitida',
-                f'Factura Varios 2 emitida por ${total:,.2f}\n'
+                f'Factura Varios 2 emitida por {plata(total)}\n'
                 '(no se registró venta ni movimiento de caja).\n\n'
                 '¿Abrir el PDF?',
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes
@@ -7046,7 +6931,9 @@ class SpotlightDialog(QDialog):
                                    if r.get('id', 0) > 0]
                     except Exception:
                         pass
-                results = results[:200]
+                # El corte a 200 va después de ordenar por stock: cortando acá,
+                # "cua" escondía cuadernos con stock detrás de otros agotados.
+                results = results[:1500]
         else:
             # Fallback legacy si no hay parent o cache (no debería pasar en POS real)
             try:
@@ -7075,6 +6962,7 @@ class SpotlightDialog(QDialog):
         pares = [(p, stock_resumen(p, getattr(self, 'db', None), tidx)) for p in results]
         pares.sort(key=lambda t: 0 if t[1]['disponible'] > 0 else 1)
 
+        pares = pares[:200]
         self._results   = [p for p, _ in pares]
         self._resumenes = [r for _, r in pares]
         self._close_stock_popover()
@@ -7098,7 +6986,7 @@ class SpotlightDialog(QDialog):
             if is_mp and mp_kind == 'madre':
                 price_txt = '—'
             else:
-                price_txt = f"${p.get('price', 0):,.0f}"
+                price_txt = plata(p.get('price', 0))
             # Solo el ícono ◆ (sin la palabra "MADRE"); el fondo violeta + barra
             # lateral ya identifican que es un producto madre.
             if is_mp and mp_kind == 'madre':
@@ -7692,7 +7580,7 @@ class PromosQuickDialog(QDialog):
             if tipo == 'percentage':
                 desc = f"-{valor:.0f}%"
             elif tipo == 'fixed':
-                desc = f"-${valor:,.0f}"
+                desc = f"-{plata(valor)}"
             elif tipo in ('2x1', 'nxm'):
                 paga = fb.get('cantidad_paga') or (cant_req - 1)
                 desc = f"{cant_req}x{paga}"
@@ -7731,12 +7619,12 @@ class PromosQuickDialog(QDialog):
                     if dt == 'percentage':
                         desc = f"-{dv:.0f}%"
                     elif dt == 'fixed':
-                        desc = f"-${dv:,.0f}"
+                        desc = f"-{plata(dv)}"
                     else:
                         continue
                     out.append({
                         'name': r.get('name'),
-                        'cond': f"Cualquier cantidad · ${r.get('price', 0):,.0f}",
+                        'cond': f"Cualquier cantidad · {plata(r.get('price', 0))}",
                         'desc': desc,
                         'product_id': r.get('id'),
                         'qty_min': 1,
@@ -8025,7 +7913,7 @@ class PaymentDialog(QDialog):
         total_txt.setStyleSheet('color: #6f6a5d;')
         total_row.addWidget(total_txt)
         total_row.addStretch()
-        self.total_lbl = QLabel(f'${self.total:,.2f}')
+        self.total_lbl = QLabel(plata(self.total))
         self.total_lbl.setObjectName('total_label')
         self.total_lbl.setFont(QFont('Segoe UI', 20, QFont.Bold))
         total_row.addWidget(self.total_lbl)
@@ -8071,7 +7959,7 @@ class PaymentDialog(QDialog):
                 q_item = QTableWidgetItem(str(qty))
                 q_item.setTextAlignment(Qt.AlignCenter)
                 items_tbl.setItem(row, 1, q_item)
-                s_item = QTableWidgetItem(f'${sub:,.2f}')
+                s_item = QTableWidgetItem(plata(sub))
                 s_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 items_tbl.setItem(row, 2, s_item)
             max_visible = min(len(self.cart), 2)
@@ -8147,7 +8035,7 @@ class PaymentDialog(QDialog):
         cp.addWidget(lbl_paga)
         self.amount_input = QLineEdit()
         self.amount_input.setObjectName('amount_input')
-        self.amount_input.setPlaceholderText('0.00')
+        self.amount_input.setPlaceholderText('0')
         self.amount_input.setAlignment(Qt.AlignRight)
         self.amount_input.setMinimumHeight(_inp)
         self.amount_input.setFont(QFont('Segoe UI', 20, QFont.Bold))
@@ -8160,7 +8048,7 @@ class PaymentDialog(QDialog):
         lbl_vuelto.setFont(QFont('Segoe UI', 10, QFont.Bold))
         lbl_vuelto.setStyleSheet('color:#3d7a3a;background:transparent;border:none;')
         ci.addWidget(lbl_vuelto); ci.addStretch()
-        self.change_lbl = QLabel('$0.00')
+        self.change_lbl = QLabel('$0')
         self.change_lbl.setFont(QFont('Segoe UI', 16, QFont.Bold))
         self.change_lbl.setStyleSheet('color:#16a34a;background:transparent;border:none;')
         ci.addWidget(self.change_lbl)
@@ -8195,7 +8083,7 @@ class PaymentDialog(QDialog):
         cash_lbl.setMinimumWidth(110)
         cash_row.addWidget(cash_lbl)
         self.mix_cash_input = QLineEdit()
-        self.mix_cash_input.setPlaceholderText('0.00')
+        self.mix_cash_input.setPlaceholderText('0')
         self.mix_cash_input.setAlignment(Qt.AlignRight)
         self.mix_cash_input.setMinimumHeight(_inp)
         self.mix_cash_input.setFont(QFont('Segoe UI', 16, QFont.Bold))
@@ -8213,7 +8101,7 @@ class PaymentDialog(QDialog):
         tra_lbl.setMinimumWidth(110)
         tra_row.addWidget(tra_lbl)
         self.mix_transfer_input = QLineEdit()
-        self.mix_transfer_input.setPlaceholderText('0.00')
+        self.mix_transfer_input.setPlaceholderText('0')
         self.mix_transfer_input.setAlignment(Qt.AlignRight)
         self.mix_transfer_input.setMinimumHeight(_inp)
         self.mix_transfer_input.setFont(QFont('Segoe UI', 16, QFont.Bold))
@@ -8224,7 +8112,7 @@ class PaymentDialog(QDialog):
         ml.addLayout(tra_row)
 
         # Estado: total / falta / OK
-        self.mix_status = QLabel(f'Falta: ${self.total:,.2f}')
+        self.mix_status = QLabel(f'Falta: {plata(self.total)}')
         self.mix_status.setFont(QFont('Segoe UI', 11, QFont.Bold))
         self.mix_status.setAlignment(Qt.AlignCenter)
         self.mix_status.setMinimumHeight(_inp - 6)
@@ -8607,19 +8495,19 @@ class PaymentDialog(QDialog):
         suma = round(cash + tra, 2)
         diff = round(self.total - suma, 2)
         if abs(diff) < 0.01:
-            self.mix_status.setText(f'✓ Completo (${suma:,.2f})')
+            self.mix_status.setText(f'✓ Completo ({plata(suma)})')
             self.mix_status.setStyleSheet(
                 'background:#f0fdf4;color:#16a34a;border:2px solid #3d7a3a;'
                 'border-radius:8px;padding:6px;'
             )
         elif diff > 0:
-            self.mix_status.setText(f'Falta: ${diff:,.2f}')
+            self.mix_status.setText(f'Falta: {plata(diff)}')
             self.mix_status.setStyleSheet(
                 'background:#fff5f5;color:#a01616;border:2px solid #a01616;'
                 'border-radius:8px;padding:6px;'
             )
         else:
-            self.mix_status.setText(f'Sobra: ${abs(diff):,.2f}')
+            self.mix_status.setText(f'Sobra: {plata(abs(diff))}')
             self.mix_status.setStyleSheet(
                 'background:#fff5f5;color:#a01616;border:2px solid #a01616;'
                 'border-radius:8px;padding:6px;'
@@ -8654,14 +8542,14 @@ class PaymentDialog(QDialog):
             nombre = p.get('nombre') or 'Promo'
             por_promo[nombre] = por_promo.get(nombre, 0) + m
         self.descuento_pago_detalle = ' · '.join(
-            f'{n}: -${v:,.2f}' for n, v in por_promo.items())
+            f'{n}: -{plata(v)}' for n, v in por_promo.items())
 
-        self.total_lbl.setText(f'${self.total:,.2f}')
+        self.total_lbl.setText(plata(self.total))
         if self._items_tbl is not None:
             for row, it in enumerate(self.cart):
                 cell = self._items_tbl.item(row, 2)
                 if cell is not None:
-                    cell.setText(f'${float(it.get("subtotal", 0)):,.2f}')
+                    cell.setText(plata(float(it.get("subtotal", 0))))
 
         lbl = self._promo_pago_lbl
         if lbl is not None:
@@ -8672,9 +8560,9 @@ class PaymentDialog(QDialog):
                     clave = (f"{p.get('nombre') or 'Promo'} · {cond}pagando en "
                              f"{_texto_medios_pago(p)}")
                     renglones[clave] = renglones.get(clave, 0) + m
-                texto = '<br>'.join(f'<b>{k}: -${v:,.2f}</b>' for k, v in renglones.items())
+                texto = '<br>'.join(f'<b>{k}: -{plata(v)}</b>' for k, v in renglones.items())
                 lbl.setText(f'{texto}<br><span style="font-size:11px;">'
-                            f'Sin el descuento: ${self._total_base:,.2f}</span>')
+                            f'Sin el descuento: {plata(self._total_base)}</span>')
                 lbl.setStyleSheet('background:#f0fdf4; color:#3d7a3a; border:1px solid #3d7a3a;'
                                   ' border-radius:6px; padding:5px 9px; font-size:12px;')
                 lbl.setVisible(True)
@@ -8691,7 +8579,7 @@ class PaymentDialog(QDialog):
                                 posibles[p.get('nombre') or 'Promo'] = (ahorro, _texto_medios_pago(p))
                             break
                 if posibles:
-                    lineas = [f'{n}: -${a:,.2f} pagando en {t}' for n, (a, t) in posibles.items()]
+                    lineas = [f'{n}: -{plata(a)} pagando en {t}' for n, (a, t) in posibles.items()]
                     lbl.setText('Con este medio no hay descuento.<br>' + '<br>'.join(lineas))
                     lbl.setStyleSheet('background:#fff8eb; color:#8a5a00; border:1px solid #e0b062;'
                                       ' border-radius:6px; padding:5px 9px; font-size:12px;')
@@ -8707,7 +8595,7 @@ class PaymentDialog(QDialog):
 
     @staticmethod
     def _fmt_input(raw: str) -> str:
-        """Formatea el string crudo con separadores de miles, conservando el punto decimal."""
+        """Muestra lo tipeado con puntos de miles y coma decimal."""
         if not raw:
             return ''
         if '.' in raw:
@@ -8715,10 +8603,22 @@ class PaymentDialog(QDialog):
         else:
             int_part, dec_part = raw, None
         try:
-            formatted = f'{int(int_part):,}' if int_part else '0'
+            formatted = numero_ar(int(int_part)) if int_part else '0'
         except ValueError:
             formatted = int_part
-        return f'{formatted}.{dec_part}' if dec_part is not None else formatted
+        return f'{formatted},{dec_part}' if dec_part is not None else formatted
+
+    @staticmethod
+    def _sumar_tecla(buf: str, tecla: str) -> str:
+        """Agrega una tecla al importe. El punto (o la coma) abre los centavos,
+        salvo que después vengan tres cifras: "1.500" son mil quinientos."""
+        nuevo = buf + tecla
+        entero, punto, centavos = nuevo.partition('.')
+        if len(centavos) <= 2:
+            return nuevo
+        if len(centavos) == 3 and 1 <= len(entero) <= 3 and entero != '0':
+            return entero + centavos
+        return buf
 
     def _numpad_press(self, text):
         # En modo mixto el numpad va al campo activo
@@ -8730,7 +8630,7 @@ class PaymentDialog(QDialog):
                 return
             if text == '00' and not buf:
                 return
-            buf += text
+            buf = self._sumar_tecla(buf, text)
             setattr(self, buf_attr, buf)
             target = (self.mix_cash_input if self._mixed_focus == 'cash'
                       else self.mix_transfer_input)
@@ -8743,7 +8643,7 @@ class PaymentDialog(QDialog):
             return
         if text == '00' and not self._raw_amount:
             return
-        self._raw_amount += text
+        self._raw_amount = self._sumar_tecla(self._raw_amount, text)
         self.amount_input.setText(self._fmt_input(self._raw_amount))
         self._update_change()
 
@@ -8803,11 +8703,11 @@ class PaymentDialog(QDialog):
             received = 0.0
         change = received - self.total
         if change >= 0:
-            self.change_lbl.setText(f'${change:,.2f}')
+            self.change_lbl.setText(plata(change))
             self.change_lbl.setStyleSheet('color: #16a34a; font-size: 22px; font-weight: bold; background: transparent; border: none;')
             self.change_lbl.parent().setStyleSheet('QFrame { background: #f0fdf4; border: 2px solid #3d7a3a; border-radius: 10px; }')
         else:
-            self.change_lbl.setText(f'Faltan ${abs(change):,.2f}')
+            self.change_lbl.setText(f'Faltan {plata(abs(change))}')
             self.change_lbl.setStyleSheet('color: #a01616; font-size: 18px; font-weight: bold; background: transparent; border: none;')
             self.change_lbl.parent().setStyleSheet('QFrame { background: #fff5f5; border: 2px solid #a01616; border-radius: 10px; }')
 
@@ -8829,7 +8729,7 @@ class PaymentDialog(QDialog):
                 received = 0.0
             if received > 0 and received < self.total:
                 QMessageBox.warning(self, 'Monto insuficiente',
-                    f'El monto ingresado (${received:.2f}) es menor al total (${self.total:.2f})')
+                    f'El monto ingresado ({plata(received)}) es menor al total ({plata(self.total)})')
                 return
             self.cash_received = received
             self.change_given = max(0.0, received - self.total)
@@ -8847,8 +8747,8 @@ class PaymentDialog(QDialog):
             if abs(suma - self.total) > 0.01:
                 QMessageBox.warning(
                     self, 'Pago mixto incompleto',
-                    f'Efectivo (${cash:,.2f}) + Transferencia (${tra:,.2f}) '
-                    f'= ${suma:,.2f}\n\nNo coincide con el total (${self.total:,.2f}).'
+                    f'Efectivo ({plata(cash)}) + Transferencia ({plata(tra)}) '
+                    f'= {plata(suma)}\n\nNo coincide con el total ({plata(self.total)}).'
                 )
                 return
             if cash <= 0 or tra <= 0:
@@ -8961,10 +8861,7 @@ class VariosItemDialog(QDialog):
             QMessageBox.warning(self, 'Varios', 'Ingresa una descripcion.')
             self.name_input.setFocus()
             return
-        try:
-            price = float(self.price_input.text().strip() or 0)
-        except ValueError:
-            price = 0.0
+        price = leer_plata(self.price_input.text()) or 0.0
         if price <= 0:
             QMessageBox.warning(self, 'Varios', 'El precio debe ser mayor a cero.')
             self.price_input.setFocus()

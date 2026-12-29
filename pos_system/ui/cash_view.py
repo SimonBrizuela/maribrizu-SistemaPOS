@@ -25,6 +25,7 @@ import platform
 
 from pos_system.models.cash_register import CashRegister
 from pos_system.utils.pdf_generator import PDFGenerator
+from pos_system.utils.formato import plata
 
 class CashView(QWidget):
     def __init__(self, parent=None, current_user: dict = None):
@@ -243,18 +244,18 @@ class CashView(QWidget):
             self.status_label.setText(
                 f"<b>Estado:</b> <span style='color: #3d7a3a;'>CAJA ABIERTA</span><br>"
                 f"<b>Fecha de Apertura:</b> {opening_date.strftime('%d/%m/%Y %H:%M:%S')}<br>"
-                f"<b>Monto Inicial:</b> ${current_register['initial_amount']:.2f}"
+                f"<b>Monto Inicial:</b> {plata(current_register['initial_amount'])}"
             )
             
             # Resumen de efectivo
             cash_summary = self.cash_register_model.get_cash_summary()
             self.summary_label.setText(
-                f"<b>Monto Inicial:</b> ${cash_summary['initial_amount']:.2f}<br>"
-                f"<b>Ventas en Efectivo:</b> +${cash_summary['cash_sales']:.2f}<br>"
-                f"<b>Ventas por Transferencia:</b> ${cash_summary['transfer_sales']:.2f}<br>"
-                f"<b>Retiros:</b> -${cash_summary['withdrawals']:.2f}<br>"
+                f"<b>Monto Inicial:</b> {plata(cash_summary['initial_amount'])}<br>"
+                f"<b>Ventas en Efectivo:</b> +{plata(cash_summary['cash_sales'])}<br>"
+                f"<b>Ventas por Transferencia:</b> {plata(cash_summary['transfer_sales'])}<br>"
+                f"<b>Retiros:</b> -{plata(cash_summary['withdrawals'])}<br>"
                 f"<b style='font-size: 14pt; color: #3d7a3a;'>Efectivo en Caja:</b> "
-                f"<b style='font-size: 14pt; color: #3d7a3a;'>${cash_summary['cash_in_drawer']:.2f}</b>"
+                f"<b style='font-size: 14pt; color: #3d7a3a;'>{plata(cash_summary['cash_in_drawer'])}</b>"
             )
             
             # Retiros
@@ -266,7 +267,7 @@ class CashView(QWidget):
                 self.withdrawals_table.setItem(row, 0, 
                     QTableWidgetItem(created_at.strftime('%H:%M:%S')))
                 self.withdrawals_table.setItem(row, 1, 
-                    QTableWidgetItem(f"${withdrawal['amount']:.2f}"))
+                    QTableWidgetItem(plata(withdrawal['amount'])))
                 self.withdrawals_table.setItem(row, 2, 
                     QTableWidgetItem(withdrawal['reason']))
         else:
@@ -300,15 +301,15 @@ class CashView(QWidget):
                 self.history_table.setItem(row, 1, QTableWidgetItem('En curso'))
                 
             self.history_table.setItem(row, 2, 
-                QTableWidgetItem(f"${register['initial_amount']:.2f}"))
+                QTableWidgetItem(plata(register['initial_amount'])))
             self.history_table.setItem(row, 3, 
-                QTableWidgetItem(f"${register['total_sales']:.2f}"))
+                QTableWidgetItem(plata(register['total_sales'])))
             self.history_table.setItem(row, 4, 
-                QTableWidgetItem(f"${register['withdrawals']:.2f}"))
+                QTableWidgetItem(plata(register['withdrawals'])))
             
             if register['final_amount'] is not None:
                 self.history_table.setItem(row, 5, 
-                    QTableWidgetItem(f"${register['final_amount']:.2f}"))
+                    QTableWidgetItem(plata(register['final_amount'])))
             else:
                 self.history_table.setItem(row, 5, QTableWidgetItem('-'))
                 
@@ -339,7 +340,7 @@ class CashView(QWidget):
                     pass  # No bloquear si Firebase falla
 
                 QMessageBox.information(self, 'Éxito', 
-                    f'Caja abierta correctamente\n\nMonto inicial: ${initial_amount:.2f}')
+                    f'Caja abierta correctamente\n\nMonto inicial: {plata(initial_amount)}')
                 self.refresh_data()
                 main_window = self.get_main_window()
                 if main_window:
@@ -376,7 +377,7 @@ class CashView(QWidget):
                     reply = QMessageBox.question(
                         self, 
                         'Retiro Registrado',
-                        f'Retiro registrado correctamente\n\nMonto: ${amount:.2f}\n\n¿Desea abrir el ticket para imprimir?',
+                        f'Retiro registrado correctamente\n\nMonto: {plata(amount)}\n\n¿Desea abrir el ticket para imprimir?',
                         QMessageBox.Yes | QMessageBox.No,
                         QMessageBox.Yes
                     )
@@ -444,9 +445,9 @@ class CashView(QWidget):
                 difference = final_amount - closing_report['expected_amount']
                 diff_text = ''
                 if difference > 0:
-                    diff_text = f'\n\nSobrante: ${difference:.2f}'
+                    diff_text = f'\n\nSobrante: {plata(difference)}'
                 elif difference < 0:
-                    diff_text = f'\n\nFaltante: ${abs(difference):.2f}'
+                    diff_text = f'\n\nFaltante: {plata(abs(difference))}'
                 else:
                     diff_text = '\n\nCierre exacto'
                 
@@ -571,17 +572,17 @@ class CloseCashDialog(QDialog):
         
         if self.closing_report:
             summary_layout.addRow('Monto Inicial:', 
-                QLabel(f"${self.closing_report['initial_amount']:.2f}"))
+                QLabel(plata(self.closing_report['initial_amount'])))
             summary_layout.addRow('Ventas en Efectivo:', 
-                QLabel(f"${self.closing_report['cash_sales']:.2f}"))
+                QLabel(plata(self.closing_report['cash_sales'])))
             summary_layout.addRow('Ventas por Transferencia:', 
-                QLabel(f"${self.closing_report['transfer_sales']:.2f}"))
+                QLabel(plata(self.closing_report['transfer_sales'])))
             summary_layout.addRow('Total Ventas:', 
-                QLabel(f"${self.closing_report['total_sales']:.2f}"))
+                QLabel(plata(self.closing_report['total_sales'])))
             summary_layout.addRow('Retiros:', 
-                QLabel(f"${self.closing_report['withdrawals']:.2f}"))
+                QLabel(plata(self.closing_report['withdrawals'])))
             
-            expected_label = QLabel(f"${self.closing_report['expected_amount']:.2f}")
+            expected_label = QLabel(plata(self.closing_report['expected_amount']))
             expected_label.setFont(QFont('Arial', 12, QFont.Bold))
             expected_label.setStyleSheet('color: #3d7a3a;')
             summary_layout.addRow('Efectivo Esperado en Caja:', expected_label)

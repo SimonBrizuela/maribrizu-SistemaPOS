@@ -13,6 +13,7 @@ from PyQt5.QtGui import QFont, QColor
 
 from pos_system.models.promotion import Promotion, PROMO_TYPES
 from pos_system.models.product import Product
+from pos_system.utils.formato import plata
 
 
 class PromotionsView(QWidget):
@@ -151,13 +152,13 @@ class PromotionsView(QWidget):
         if ptype == 'percentage':
             return f'{dval:.0f}% desc.'
         elif ptype == 'fixed':
-            return f'${dval:.2f} desc.'
+            return f'{plata(dval)} desc.'
         elif ptype == '2x1':
             return '2x1'
         elif ptype == 'nxm':
             return f'Lleva {req}, paga {req - free}'
         elif ptype == 'bundle':
-            return f'Pack de {req} → ${dval:.2f}'
+            return f'Pack de {req} → {plata(dval)}'
         return ''
 
     def _selected_promo_id(self):
@@ -321,7 +322,7 @@ class PromoDialog(QDialog):
 
         all_products = self.product_model.get_all()
         for p in all_products:
-            item = QListWidgetItem(f"{p['name']}  (${p['price']:.2f})")
+            item = QListWidgetItem(f"{p['name']}  ({plata(p['price'])})")
             item.setData(Qt.UserRole, p['id'])
             self.products_list.addItem(item)
 

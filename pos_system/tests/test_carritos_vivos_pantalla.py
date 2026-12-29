@@ -137,8 +137,8 @@ class TestVistaPrevia:
         _ABIERTAS.append(dlg)
         assert dlg._tabla.rowCount() == 2
         assert dlg._tabla.item(0, 0).text() == 'CUADERNO RIVADAVIA 50 HOJAS'
-        assert dlg._tabla.item(1, 3).text() == '$1,200'
-        assert dlg._total.text() == '$4,700'
+        assert dlg._tabla.item(1, 3).text() == '$1.200'
+        assert dlg._total.text() == '$4.700'
         assert 'Ana' in dlg._cabeza.text()
         assert dlg._traer.isEnabled() and dlg._motivo.isHidden()
 

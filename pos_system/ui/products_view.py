@@ -16,6 +16,7 @@ from pos_system.models.product import Product
 from pos_system.utils.stock_links import has_links, effective_stock, build_target_index, shown_stock, es_ilimitado
 from pos_system.utils.image_handler import ImageHandler
 from pos_system.ui.components import PriceInput
+from pos_system.utils.formato import plata
 
 class ProductsView(QWidget):
     def __init__(self, parent=None):
@@ -550,7 +551,7 @@ class ProductsView(QWidget):
             self.products_table.setItem(row, 1, QTableWidgetItem(str(product['id'])))
             self.products_table.setItem(row, 2, QTableWidgetItem(product['name']))
             self.products_table.setItem(row, 3, QTableWidgetItem(product['category'] or ''))
-            self.products_table.setItem(row, 4, QTableWidgetItem(f"${product['price']:.2f}"))
+            self.products_table.setItem(row, 4, QTableWidgetItem(plata(product['price'])))
 
             # Descuento
             dtype = product.get('discount_type') or ''
@@ -561,7 +562,7 @@ class ProductsView(QWidget):
                 disc_item.setForeground(QColor('#a01616'))
                 disc_item.setFont(QFont('Arial', 9, QFont.Bold))
             elif dtype == 'fixed' and dval > 0:
-                disc_text = f"-${dval:.2f}"
+                disc_text = f"-{plata(dval)}"
                 disc_item = QTableWidgetItem(disc_text)
                 disc_item.setForeground(QColor('#a01616'))
                 disc_item.setFont(QFont('Arial', 9, QFont.Bold))
@@ -570,7 +571,7 @@ class ProductsView(QWidget):
             disc_item.setTextAlignment(Qt.AlignCenter)
             self.products_table.setItem(row, 5, disc_item)
 
-            self.products_table.setItem(row, 6, QTableWidgetItem(f"${product['cost']:.2f}"))
+            self.products_table.setItem(row, 6, QTableWidgetItem(plata(product['cost'])))
             
             # Stock con color. shown_stock: vinculado → fuente; -1 → ∞ servicio;
             # negativo (sobrevendido) → 0. Nunca muestra negativo.
@@ -788,8 +789,8 @@ class ProductsView(QWidget):
             self.products_table.setItem(row, 1, QTableWidgetItem(str(product['id'])))
             self.products_table.setItem(row, 2, QTableWidgetItem(product['name']))
             self.products_table.setItem(row, 3, QTableWidgetItem(product['category'] or ''))
-            self.products_table.setItem(row, 4, QTableWidgetItem(f"${product['price']:.2f}"))
-            self.products_table.setItem(row, 5, QTableWidgetItem(f"${product['cost']:.2f}"))
+            self.products_table.setItem(row, 4, QTableWidgetItem(plata(product['price'])))
+            self.products_table.setItem(row, 5, QTableWidgetItem(plata(product['cost'])))
             from PyQt5.QtGui import QColor
             _lst_txt, _ = shown_stock(product, self.db)
             stock_item = QTableWidgetItem(_lst_txt)
@@ -1065,10 +1066,10 @@ class ProductDialog(QDialog):
             return
         if dtype == 'percentage':
             final = price * (1 - dval / 100)
-            self.discount_preview.setText(f'Precio con descuento: ${final:.2f}  (ahorra ${price - final:.2f})')
+            self.discount_preview.setText(f'Precio con descuento: {plata(final)}  (ahorra {plata(price - final)})')
         elif dtype == 'fixed':
             final = max(0, price - dval)
-            self.discount_preview.setText(f'Precio con descuento: ${final:.2f}')
+            self.discount_preview.setText(f'Precio con descuento: {plata(final)}')
 
     def load_product_data(self):
         self.name_input.setText(self.product['name'])
