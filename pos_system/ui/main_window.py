@@ -278,11 +278,23 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+3"), self, lambda: self.tabs.setCurrentIndex(2))
         QShortcut(QKeySequence("Ctrl+4"), self, lambda: self.tabs.setCurrentIndex(3))
         QShortcut(QKeySequence("Ctrl+5"), self, lambda: self.tabs.setCurrentIndex(4))
-        QShortcut(QKeySequence("F1"), self, lambda: self.tabs.setCurrentIndex(0))
-        QShortcut(QKeySequence("F5"), self, self.refresh_all_views)
+        # F1 y F5 en Ventas son de la pantalla (buscar y cambiar cajero). Con el
+        # mismo atajo activo dos veces Qt no ejecuta ninguno: acá se apagan
+        # mientras Ventas está a la vista.
+        self._atajos_fuera_de_ventas = [
+            QShortcut(QKeySequence("F1"), self, lambda: self.tabs.setCurrentIndex(0)),
+            QShortcut(QKeySequence("F5"), self, self.refresh_all_views),
+        ]
+        self.tabs.currentChanged.connect(self._repartir_atajos)
+        self._repartir_atajos()
         QShortcut(QKeySequence("F9"), self, lambda: self.tabs.setCurrentWidget(self.pedidos_web_view))
         QShortcut(QKeySequence("Ctrl+L"), self, self._logout)
         logger.debug("Keyboard shortcuts configured")
+
+    def _repartir_atajos(self, *_):
+        en_ventas = self.tabs.currentWidget() is self.sales_view
+        for atajo in self._atajos_fuera_de_ventas:
+            atajo.setEnabled(not en_ventas)
 
     def load_styles(self):
         # Tema Graphite: el QSS global ya se aplica en main.py via apply_theme(app).
@@ -481,7 +493,7 @@ class MainWindow(QMainWindow):
         if user_role == 'admin':
             self._autostart_btn = _btn_secondary('Auto: ?')
             self._autostart_btn.clicked.connect(self._toggle_autostart)
-            self._autostart_btn.setToolTip('Inicio automatico al encender la PC')
+            self._autostart_btn.setToolTip('Inicio automático al encender la PC')
             hl.addWidget(self._autostart_btn)
             self._refresh_autostart_btn()
 
@@ -489,7 +501,7 @@ class MainWindow(QMainWindow):
         logout_txt = 'Salir' if sw < 1100 else 'Cerrar Sesión'
         logout_btn = _btn_secondary(logout_txt)
         logout_btn.clicked.connect(self._logout)
-        logout_btn.setToolTip('Cerrar sesion (Ctrl+L)')
+        logout_btn.setToolTip('Cerrar sesión (Ctrl+L)')
         hl.addWidget(logout_btn)
 
         # Refrescar subtítulo cada segundo (lo hace el timer existente vía update_status_bar)
@@ -1421,14 +1433,14 @@ class MainWindow(QMainWindow):
             if current_register:
                 reply = QMessageBox.question(
                     self, 'Cerrar Sesión',
-                    'La caja está abierta. ¿Desea cerrar sesión de todas formas?\n\n'
+                    'La caja está abierta. ¿Cerrar sesión de todas formas?\n\n'
                     'Recomendación: cierre la caja antes de salir.',
                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No
                 )
                 if reply != QMessageBox.Yes:
                     return
             else:
-                if not MessageBox.confirm(self, 'Cerrar Sesión', '¿Está seguro que desea cerrar sesión?'):
+                if not MessageBox.confirm(self, 'Cerrar Sesión', '¿Seguro que querés cerrar sesión?'):
                     return
         except Exception:
             pass
@@ -1834,7 +1846,7 @@ class MainWindow(QMainWindow):
                 if MessageBox.confirm(
                     self,
                     'Confirmar Cierre',
-                    'La caja está abierta. ¿Está seguro que desea cerrar la aplicación?\n\n'
+                    'La caja está abierta. ¿Seguro que querés cerrar la aplicación?\n\n'
                     'Recomendación: cierre la caja antes de salir.'
                 ):
                     logger.info("Application closed with open cash register")

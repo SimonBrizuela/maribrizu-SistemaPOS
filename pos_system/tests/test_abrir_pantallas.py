@@ -377,6 +377,22 @@ def ventana_cajero(app, local):
         destruir(app, w)
 
 
+def test_ninguna_tecla_queda_definida_dos_veces(app, ventana_cajero):
+    """F1 y F5 estaban en la ventana y en Ventas: con el mismo atajo activo dos
+    veces Qt no ejecuta ninguno, y buscar con F1 no hacía nada."""
+    from PyQt5.QtWidgets import QShortcut
+    w = ventana_cajero
+    for i in range(w.tabs.count()):
+        w.tabs.setCurrentIndex(i)
+        app.processEvents()
+        teclas = [s.key().toString() for s in w.findChildren(QShortcut)
+                  if s.isEnabled() and s.parentWidget().isVisible()]
+        repetidas = {x for x in teclas if teclas.count(x) > 1}
+        assert not repetidas, (w.tabs.tabText(i), repetidas)
+        assert {'F1', 'F5', 'F9'} <= set(teclas)
+    w.tabs.setCurrentIndex(0)
+
+
 def test_al_cajero_el_cartel_avisa_pero_no_le_ofrece_abrir_la_caja(app, ventana_cajero):
     """El cajero no tiene pestaña Caja: el botón sería un callejón sin salida.
 
