@@ -13,7 +13,7 @@ Flujo completo:
 import logging
 from datetime import datetime
 
-from PyQt5.QtCore import Qt, pyqtSignal, QTimer
+from PyQt5.QtCore import Qt, QSize, pyqtSignal, QTimer
 from PyQt5.QtGui import QFont
 from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                              QPushButton, QLineEdit, QFrame, QScrollArea,
@@ -22,7 +22,7 @@ from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
 from pos_system.database.db_manager import DatabaseManager
 from pos_system.models.fiado import Fiado
 from pos_system.models.sale import Sale
-from pos_system.ui.theme import COLORS as _T
+from pos_system.ui.theme import COLORS as _T, ICONOS
 from pos_system.ui.fiado_dialogs import (FIADO, FIADO_HOVER, FIADO_SOFT,
                                          FIADO_BORDER, FiadoClienteDialog,
                                          fmt_money, fmt_qty,
@@ -167,6 +167,31 @@ class MontoDialog(QDialog):
         self.accept()
 
 
+class _EtiquetaCorta(QLabel):
+    """Texto de un renglón que se corta con puntos suspensivos si no entra.
+
+    Un QLabel común exige todo su ancho y empujaba el importe afuera de la
+    lista: de un cliente con nombre largo no se veía cuánto debía."""
+
+    def __init__(self, texto, parent=None):
+        super().__init__(texto, parent)
+        self._completo = texto
+        self.setToolTip(texto)
+        self.setMinimumWidth(0)
+
+    def minimumSizeHint(self):
+        return QSize(0, super().minimumSizeHint().height())
+
+    def sizeHint(self):
+        return QSize(self.fontMetrics().horizontalAdvance(self._completo) + 2,
+                     super().sizeHint().height())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.setText(self.fontMetrics().elidedText(
+            self._completo, Qt.ElideRight, self.width()))
+
+
 class FiadosView(QWidget):
     """Lista de clientes con deuda + detalle y cobro."""
 
@@ -201,8 +226,8 @@ class FiadosView(QWidget):
         head = QHBoxLayout(); head.setSpacing(10)
         col = QVBoxLayout(); col.setSpacing(1)
         titulo = QLabel('Fiados')
-        titulo.setFont(QFont('Segoe UI', 16, QFont.Bold))
-        titulo.setStyleSheet(f"color:{FIADO}; background:transparent;")
+        titulo.setObjectName('tituloVista')
+        titulo.setStyleSheet(f"color:{FIADO}; font-size:19px;")
         col.addWidget(titulo)
         self.resumen_lbl = QLabel('—')
         self.resumen_lbl.setStyleSheet(
@@ -266,6 +291,7 @@ class FiadosView(QWidget):
         scroll_l = QScrollArea()
         scroll_l.setWidgetResizable(True)
         scroll_l.setFrameShape(QFrame.NoFrame)
+        scroll_l.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll_l.setStyleSheet('QScrollArea { background:transparent; border:none; }')
         inner_l = QWidget(); inner_l.setStyleSheet('background:transparent;')
         self.lista_v = QVBoxLayout(inner_l)
@@ -351,8 +377,12 @@ class FiadosView(QWidget):
                                      str(c.get('nombre') or '').lower()))
 
         if not visibles:
-            vacio = QLabel('Sin clientes todavía.\nCreá uno con "+ Nuevo cliente"\n'
-                           'o cargá un carrito en Modo Fiado desde Ventas.')
+            if texto and self._clientes:
+                aviso = 'Ningún cliente coincide con la búsqueda.'
+            else:
+                aviso = ('Sin clientes todavía.\nCreá uno con "+ Nuevo cliente"\n'
+                         'o cargá un carrito en Modo Fiado desde Ventas.')
+            vacio = QLabel(aviso)
             vacio.setAlignment(Qt.AlignCenter)
             vacio.setWordWrap(True)
             vacio.setStyleSheet(
@@ -390,7 +420,7 @@ class FiadosView(QWidget):
         v.setSpacing(3)
 
         top = QHBoxLayout(); top.setSpacing(6)
-        nombre = QLabel(str(c.get('nombre') or ''))
+        nombre = _EtiquetaCorta(str(c.get('nombre') or ''))
         nombre.setStyleSheet(
             f"color:{_T['text']}; font-size:13px; font-weight:700;"
             f" background:transparent; border:none;"
@@ -491,7 +521,7 @@ class FiadosView(QWidget):
         card.setObjectName('cliCard')
         card.setStyleSheet(
             f"QFrame#cliCard {{ background:{_T['surface']};"
-            f" border:1px solid {FIADO_BORDER}; border-left:4px solid {FIADO};"
+            f" border:1px solid {FIADO_BORDER};"
             f" border-radius:8px; }}"
         )
         h = QHBoxLayout(card)
@@ -500,8 +530,7 @@ class FiadosView(QWidget):
 
         col = QVBoxLayout(); col.setSpacing(3)
         nombre = QLabel(str(c.get('nombre') or ''))
-        nombre.setFont(QFont('Segoe UI', 15, QFont.Bold))
-        nombre.setStyleSheet(f"color:{_T['text']}; background:transparent; border:none;")
+        nombre.setObjectName('tituloVista')
         col.addWidget(nombre)
 
         datos = ' · '.join(x for x in [
@@ -522,6 +551,7 @@ class FiadosView(QWidget):
                 f" background:transparent; border:none;"
             )
             col.addWidget(nota)
+        col.addStretch(1)
         h.addLayout(col, 1)
 
         saldo_col = QVBoxLayout(); saldo_col.setSpacing(0)
@@ -747,7 +777,7 @@ class FiadosView(QWidget):
             f" border:1.5px solid {_T['border']}; background:{_T['surface']}; }}"
             f"QCheckBox::indicator:hover {{ border-color:{FIADO}; }}"
             f"QCheckBox::indicator:checked {{ background:{FIADO}; border-color:{FIADO};"
-            f" image:none; }}"
+            f" image:url({ICONOS}/tilde.png); }}"
         )
 
     def _fila_item(self, it: dict) -> QWidget:

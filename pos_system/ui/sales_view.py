@@ -22,7 +22,8 @@ from pos_system.models.conjunto import total_variedad
 from pos_system.models.sale import Sale
 from pos_system.models.cash_register import CashRegister
 from pos_system.models.promotion import Promotion
-from pos_system.utils.formato import leer_plata, numero_ar, plata
+from pos_system.ui.tablas import alinear_cabecera
+from pos_system.utils.formato import fecha_ar, leer_plata, numero_ar, plata
 from pos_system.utils.promos import (
     promo_match_key as _promo_match_key_pura,
     promo_min_override as _promo_min_override_pura,
@@ -903,7 +904,7 @@ class PendingPreviewDialog(QDialog):
 
         self.setWindowTitle('Venta pendiente')
         self.setModal(True)
-        self.setMinimumWidth(440)
+        self.setMinimumWidth(600)
         self.setStyleSheet(f"QDialog {{ background:{_T['bg']}; }}")
 
         v = QVBoxLayout(self)
@@ -914,7 +915,7 @@ class PendingPreviewDialog(QDialog):
         head.setStyleSheet(f"color:{_T['text']}; font-size:14px; background:transparent; border:none;")
         v.addWidget(head)
         if created:
-            sub = QLabel(created[:16])
+            sub = QLabel(fecha_ar(created))
             sub.setStyleSheet(f"color:{_T['text_muted']}; font-size:11px; background:transparent; border:none;")
             v.addWidget(sub)
 
@@ -922,6 +923,7 @@ class PendingPreviewDialog(QDialog):
         tbl = QTableWidget()
         tbl.setColumnCount(4)
         tbl.setHorizontalHeaderLabels(['Producto', 'Cant.', 'P. Unit.', 'Subtotal'])
+        alinear_cabecera(tbl, derecha=(2, 3), centro=(1,))
         tbl.verticalHeader().setVisible(False)
         tbl.setEditTriggers(QTableWidget.NoEditTriggers)
         tbl.setSelectionMode(QAbstractItemView.NoSelection)
@@ -1346,6 +1348,7 @@ class SalesView(QWidget):
         self.cart_table = QTableWidget()
         self.cart_table.setColumnCount(5)
         self.cart_table.setHorizontalHeaderLabels(['Producto', 'Cantidad', 'Precio Unit.', 'Subtotal', ''])
+        alinear_cabecera(self.cart_table, derecha=(2, 3), centro=(1,))
         self.cart_table.verticalHeader().setVisible(False)
         self.cart_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.cart_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Fixed)
@@ -1497,7 +1500,19 @@ class SalesView(QWidget):
         side_v.addWidget(self._otras_cajas_card)
 
         side_v.addStretch(1)
-        body.addWidget(side)
+        # En pantallas bajas el panel se desplaza en vez de aplastar los botones
+        # F1 a F8, que quedaban con el nombre cortado al medio.
+        side_scroll = QScrollArea()
+        side_scroll.setFrameShape(QFrame.NoFrame)
+        side_scroll.setStyleSheet('QScrollArea { background:transparent; border:none; }')
+        side_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        side_scroll.setFixedWidth(208)
+        # Solo cuando hace falta desplazar se suma el ancho de la barra.
+        side_scroll.verticalScrollBar().rangeChanged.connect(
+            lambda _min, tope: side_scroll.setFixedWidth(218 if tope > 0 else 208))
+        side_scroll.setWidget(side)
+        side_scroll.setWidgetResizable(True)
+        body.addWidget(side_scroll)
 
         layout.addLayout(body, 1)
 
@@ -4987,11 +5002,12 @@ class SalesView(QWidget):
 
             # Col 4: Botón quitar (×)
             rm_container = QWidget()
+            rm_container.setStyleSheet('background: transparent;')
             rm_layout = QHBoxLayout(rm_container)
             rm_layout.setContentsMargins(0, 0, 14, 0)
             rm_layout.setAlignment(Qt.AlignCenter)
             rm_btn = QPushButton('Quitar')
-            rm_btn.setFixedSize(60, 30)
+            rm_btn.setFixedSize(60, 26)
             rm_btn.setCursor(Qt.PointingHandCursor)
             rm_btn.setFont(QFont('Segoe UI', 9, QFont.Bold))
             rm_btn.setStyleSheet(
@@ -6960,7 +6976,13 @@ class SpotlightDialog(QDialog):
         # siendo predecible: sólo se hunden los que no sirven para vender.
         tidx = build_target_index(results, self.db) if getattr(self, 'db', None) else {}
         pares = [(p, stock_resumen(p, getattr(self, 'db', None), tidx)) for p in results]
-        pares.sort(key=lambda t: 0 if t[1]['disponible'] > 0 else 1)
+        # Dentro de lo que hay, primero lo que empieza con lo tipeado: con "cuad"
+        # se buscan cuadernos, no el accesorio que dice "cuadrado" al medio.
+        tipeado = text.lower()
+        pares.sort(key=lambda t: (
+            0 if t[1]['disponible'] > 0 else 1,
+            0 if tipeado and str(t[0].get('name') or '').lower().startswith(tipeado) else 1,
+        ))
 
         pares = pares[:200]
         self._results   = [p for p, _ in pares]
@@ -7526,7 +7548,7 @@ class PromosQuickDialog(QDialog):
         close = QPushButton('×'); close.setFixedSize(28, 28); close.setCursor(Qt.PointingHandCursor)
         close.setStyleSheet(
             f"QPushButton {{ background:{_C['surface_alt']}; border:1px solid {_C['border_soft']};"
-            f" border-radius:14px; color:{_C['text_muted']}; font-size:16px; font-weight:700; }}"
+            f" border-radius:14px; color:{_C['text_muted']}; font-size:16px; font-weight:700; padding:0; }}"
             f"QPushButton:hover {{ background:{_C['border_soft']}; }}")
         close.clicked.connect(self.reject)
         h_lay.addWidget(close)
@@ -7777,7 +7799,7 @@ class PaymentDialog(QDialog):
         self.init_ui()
         # Arranca en Efectivo: si hay promo por medio de pago, ya se ve aplicada.
         self._aplicar_promo_pago()
-        w = max(520, min(680, int(self._avail.width() * 0.58)))
+        w = max(520, min(680, int(self._avail.width() * 0.66)))
         self.setFixedWidth(w)
         self.adjustSize()
         self.move(
@@ -7787,11 +7809,10 @@ class PaymentDialog(QDialog):
 
     def init_ui(self):
         # Escala dinámica: todo el contenido se ajusta al espacio disponible
-        # Reservamos ~70px para la barra de botones + ~32px para la barra de título
+        # La ventana entera mide 600px a tamaño normal; se reservan 40 para la
+        # barra de título y el resto se achica parejo si la pantalla es baja.
         avail_h = getattr(self, '_avail', QApplication.primaryScreen().availableGeometry()).height()
-        content_h = avail_h - 102
-        # Base de diseño: 440px de contenido (con sub-tipos ocultos)
-        _sc = max(0.72, min(1.0, content_h / 440))
+        _sc = max(0.72, min(1.0, (avail_h - 40) / 600))
         def _h(base): return max(int(base * _sc), int(base * 0.72))
         _np   = _h(38)   # numpad button
         _pay  = _h(34)   # efectivo/transferencia
@@ -7894,7 +7915,8 @@ class PaymentDialog(QDialog):
                 font-family: 'Consolas', 'JetBrains Mono', monospace;
             }
             QLineEdit#amount_input:focus { border-color: #c1521f; }
-        ''')
+        '''.replace('44px;', f'{int(44 * _sc)}px;').replace('52px;', f'{int(52 * _sc)}px;')
+           .replace('padding: 12px;', f'padding: {int(12 * _sc) if _sc == 1 else 4}px;'))
 
         # Layout exterior: contenido + barra fija de botones
         outer = QVBoxLayout(self)
@@ -7935,6 +7957,7 @@ class PaymentDialog(QDialog):
             items_tbl = QTableWidget()
             items_tbl.setColumnCount(3)
             items_tbl.setHorizontalHeaderLabels(['Producto', 'Cant.', 'Subtotal'])
+            alinear_cabecera(items_tbl, derecha=(2,), centro=(1,))
             items_tbl.setRowCount(len(self.cart))
             items_tbl.verticalHeader().setVisible(False)
             items_tbl.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -7964,8 +7987,10 @@ class PaymentDialog(QDialog):
                 items_tbl.setItem(row, 2, s_item)
             max_visible = min(len(self.cart), 2)
             row_h = max(18, _h(22))
+            items_tbl.verticalHeader().setMinimumSectionSize(row_h)
             items_tbl.verticalHeader().setDefaultSectionSize(row_h)
-            items_tbl.setFixedHeight(22 + row_h * max_visible + 2)
+            items_tbl.horizontalHeader().setFixedHeight(26)
+            items_tbl.setFixedHeight(26 + row_h * max_visible + 2)
             main.addWidget(items_tbl)
             self._items_tbl = items_tbl
 
@@ -8142,8 +8167,8 @@ class PaymentDialog(QDialog):
             self._preview_btn.setFont(QFont('Segoe UI', 10))
             self._preview_btn.setToolTip('Vista previa del PDF (seleccioná un perfil ARCA primero)')
             self._preview_btn.setStyleSheet('''
-                QPushButton { background:#f0f4ff; color:#c1521f; border:1.5px solid #dcd6c8; border-radius:8px; padding:0 10px; }
-                QPushButton:hover { background:#dbeafe; }
+                QPushButton { background:#ffffff; color:#c1521f; border:1.5px solid #dcd6c8; border-radius:8px; padding:0 10px; }
+                QPushButton:hover { background:#fbeee5; }
             ''')
             self._preview_btn.clicked.connect(self._preview_invoice)
             left.addWidget(self._preview_btn)
@@ -8180,7 +8205,7 @@ class PaymentDialog(QDialog):
             ('00',3,0),('0',3,1),('.',3,2),
         ]
         for text, row, col in buttons:
-            btn = QPushButton(text); btn.setObjectName('numpad_btn')
+            btn = QPushButton(',' if text == '.' else text); btn.setObjectName('numpad_btn')
             btn.setFont(QFont('Segoe UI', 14, QFont.Bold)); btn.setFixedHeight(_np)
             btn.clicked.connect(lambda _, t=text: self._numpad_press(t))
             numpad.addWidget(btn, row, col); numpad.setColumnStretch(col, 1)
@@ -8775,7 +8800,7 @@ class VariosItemDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle('Agregar Varios')
-        self.setMinimumSize(460, 320)
+        self.setMinimumWidth(460)
 
         self.product_name = ''
         self.unit_price   = 0.0
@@ -8787,8 +8812,7 @@ class VariosItemDialog(QDialog):
         layout.setSpacing(10)
 
         title = QLabel('Item genérico')
-        title.setFont(QFont('Segoe UI', 13, QFont.Bold))
-        title.setStyleSheet('color: #1c1c1e;')
+        title.setObjectName('tituloSeccion')
         layout.addWidget(title)
 
         form = QFormLayout()
@@ -8840,6 +8864,7 @@ class VariosItemDialog(QDialog):
 
         btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         btns.button(QDialogButtonBox.Ok).setText('Agregar al carrito')
+        btns.button(QDialogButtonBox.Ok).setObjectName('btnSuccess')
         btns.button(QDialogButtonBox.Cancel).setText('Cancelar')
         btns.accepted.connect(self._on_ok)
         btns.rejected.connect(self.reject)
@@ -8850,7 +8875,7 @@ class VariosItemDialog(QDialog):
     def _toggle_obs(self):
         checked = self.obs_toggle_btn.isChecked()
         self.obs_edit.setVisible(checked)
-        self.obs_toggle_btn.setText('Quitar observacion' if checked else 'Agregar observacion')
+        self.obs_toggle_btn.setText('Quitar observación' if checked else 'Agregar observación')
         if checked:
             self.obs_edit.setFocus()
         self.adjustSize()
@@ -8858,7 +8883,7 @@ class VariosItemDialog(QDialog):
     def _on_ok(self):
         name = self.name_input.text().strip()
         if not name:
-            QMessageBox.warning(self, 'Varios', 'Ingresa una descripcion.')
+            QMessageBox.warning(self, 'Varios', 'Ingresá una descripción.')
             self.name_input.setFocus()
             return
         price = leer_plata(self.price_input.text()) or 0.0

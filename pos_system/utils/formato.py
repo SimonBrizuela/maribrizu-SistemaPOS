@@ -4,6 +4,7 @@ Convivían tres formatos ($1148450.00, $1,148,450.00 y $1.148.450,00) y cada
 campo leía lo tipeado a su manera: "1.500" en Varios 2 facturaba $1,50.
 """
 import re
+from datetime import datetime
 
 _MILES = re.compile(r'^\d{1,3}(\.\d{3})+$')
 
@@ -38,3 +39,13 @@ def leer_plata(texto):
     if not re.match(r'^\d*\.?\d*$', t) or not any(c.isdigit() for c in t):
         return None
     return float(t)
+
+
+def fecha_ar(texto, con_hora=True) -> str:
+    """'2026-12-29T10:30:00' -> '29/12/2026 10:30'. Si no es una fecha, queda igual."""
+    texto = str(texto or '').strip()
+    try:
+        dt = datetime.fromisoformat(texto.replace('T', ' ')[:16])
+    except ValueError:
+        return texto
+    return dt.strftime('%d/%m/%Y %H:%M' if con_hora else '%d/%m/%Y')

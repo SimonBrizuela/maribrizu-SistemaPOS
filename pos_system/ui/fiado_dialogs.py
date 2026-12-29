@@ -17,6 +17,7 @@ from PyQt5.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
 
 from pos_system.models.fiado import Fiado
 from pos_system.ui.theme import COLORS as _T
+from pos_system.utils.formato import numero_ar
 
 logger = logging.getLogger(__name__)
 
@@ -28,12 +29,7 @@ FIADO_BORDER = '#d9c8ee'
 
 
 def fmt_money(n) -> str:
-    """$ 12.345,67 con separadores AR."""
-    try:
-        v = float(n or 0)
-    except (TypeError, ValueError):
-        v = 0.0
-    return f"{v:,.2f}".replace(',', '@').replace('.', ',').replace('@', '.')
+    return numero_ar(n)
 
 
 def fmt_qty(q) -> str:

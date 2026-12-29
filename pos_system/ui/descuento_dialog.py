@@ -24,6 +24,7 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtCore import Qt, QSize, QTimer
 from PyQt5.QtGui import QFont
 
+from pos_system.ui.theme import ICONOS
 from pos_system.utils.formato import leer_plata, numero_ar
 
 # Los que más se repiten en el mostrador. Se pueden pisar escribiendo cualquier
@@ -406,7 +407,7 @@ class DescuentoDialog(QDialog):
             f"QTreeWidget::indicator {{ width:20px; height:20px; border-radius:4px;"
             f" border:2px solid {T['border']}; background:{T['surface']}; }}"
             f"QTreeWidget::indicator:checked {{ background:{T['accent']};"
-            f" border-color:{T['accent']}; }}"
+            f" border-color:{T['accent']}; image:url({ICONOS}/tilde.png); }}"
         )
         for i, it in enumerate(self.cart):
             nombre = it.get('product_name') or '—'

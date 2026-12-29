@@ -44,15 +44,14 @@ class PresupuestoDialog(QDialog):
         sub = QLabel(
             f"Se asignará el número <b>P-{self._numero:05d}</b> · "
             f"{self._items_count} items · Total <b>{plata(self._total)}</b>"
-            .replace(',', '#').replace('.', ',').replace('#', '.')
         )
-        sub.setStyleSheet('color:#65676b; font-size:12px;')
+        sub.setStyleSheet('color:#6f6a5d; font-size:12px;')
         sub.setTextFormat(Qt.RichText)
         root.addWidget(sub)
 
         sep = QFrame()
         sep.setFrameShape(QFrame.HLine)
-        sep.setStyleSheet('color:#e4e6eb;')
+        sep.setStyleSheet('color:#dcd6c8;')
         root.addWidget(sep)
 
         # Form
@@ -98,9 +97,9 @@ class PresupuestoDialog(QDialog):
         cancel.setMinimumWidth(110)
         cancel.setCursor(Qt.PointingHandCursor)
         cancel.setStyleSheet(
-            'QPushButton { background:#f0f2f5; color:#1c1e21; border:1px solid #e4e6eb;'
+            'QPushButton { background:#ffffff; color:#1c1c1e; border:1px solid #dcd6c8;'
             ' border-radius:6px; padding:6px 16px; font-weight:600; }'
-            'QPushButton:hover { background:#e4e6eb; }'
+            'QPushButton:hover { background:#dcd6c8; }'
         )
         cancel.clicked.connect(self.reject)
 

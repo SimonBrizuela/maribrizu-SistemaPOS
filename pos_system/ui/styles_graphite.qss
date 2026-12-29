@@ -59,7 +59,13 @@ QPushButton#btnPrimary, QPushButton#btnSuccess, QPushButton#confirmBtn {
 QPushButton#btnPrimary:hover, QPushButton#btnSuccess:hover, QPushButton#confirmBtn:hover {
     background-color: #a3441a;
 }
-QPushButton#btnSecondary, QPushButton#skipBtn {
+QPushButton#btnPrimary:disabled, QPushButton#btnSuccess:disabled, QPushButton#confirmBtn:disabled,
+QPushButton#btnWarning:disabled, QPushButton#btnDanger:disabled {
+    background-color: #ece8df;
+    color: #9b958a;
+    border: 1px solid #dcd6c8;
+}
+QPushButton#btnSecondary, QPushButton#btnWarning, QPushButton#skipBtn {
     background-color: #ffffff;
     color: #1c1c1e;
     border: 1px solid #dcd6c8;
@@ -68,7 +74,7 @@ QPushButton#btnSecondary, QPushButton#skipBtn {
     font-weight: 600;
     min-height: 28px;
 }
-QPushButton#btnSecondary:hover, QPushButton#skipBtn:hover {
+QPushButton#btnSecondary:hover, QPushButton#btnWarning:hover, QPushButton#skipBtn:hover {
     background-color: #fafaf7;
     border-color: #6f6a5d;
 }
@@ -156,6 +162,19 @@ QLabel[role="title"] {
     color: #1c1c1e;
 }
 
+/* Títulos de pantalla: el tamaño va acá porque `* { font-size }` le gana a setFont. */
+QLabel#tituloVista {
+    font-size: 19px;
+    font-weight: 700;
+    color: #1c1c1e;
+}
+
+QLabel#tituloSeccion {
+    font-size: 14px;
+    font-weight: 700;
+    color: #1c1c1e;
+}
+
 QLabel[role="flabel"] {
     font-size: 10px;
     font-weight: 700;
@@ -185,7 +204,6 @@ QPushButton {
     padding: 7px 14px;
     font-size: 12px;
     font-weight: 600;
-    min-height: 22px;
 }
 
 QPushButton:hover {
@@ -324,21 +342,13 @@ QComboBox::drop-down {
 }
 
 QComboBox::down-arrow {
-    image: url(:/qt-project.org/styles/commonstyle/images/standardbutton-no-32.png);
-    /* fallback con border-trick: triangulo abajo */
-    width: 0;
-    height: 0;
-    border-left: 5px solid transparent;
-    border-right: 5px solid transparent;
-    border-top: 6px solid #6f6a5d;
-    margin-right: 8px;
-    margin-top: 2px;
+    image: url(@iconos/abajo.png);
+    width: 12px;
+    height: 12px;
 }
 
 QComboBox::down-arrow:on {
-    border-top: none;
-    border-bottom: 6px solid #6f6a5d;
-    margin-top: 0;
+    image: url(@iconos/arriba.png);
 }
 
 QDateEdit::drop-down, QDateTimeEdit::drop-down, QTimeEdit::drop-down {
@@ -350,14 +360,9 @@ QDateEdit::drop-down, QDateTimeEdit::drop-down, QTimeEdit::drop-down {
 }
 
 QDateEdit::down-arrow, QDateTimeEdit::down-arrow, QTimeEdit::down-arrow {
-    image: none;
-    width: 0;
-    height: 0;
-    border-left: 5px solid transparent;
-    border-right: 5px solid transparent;
-    border-top: 6px solid #6f6a5d;
-    margin-right: 8px;
-    margin-top: 2px;
+    image: url(@iconos/abajo.png);
+    width: 12px;
+    height: 12px;
 }
 
 QComboBox QAbstractItemView {
@@ -373,14 +378,27 @@ QComboBox QAbstractItemView {
 /* ── SpinBox arrows ───────────────────────────────────────────── */
 QSpinBox::up-button, QDoubleSpinBox::up-button,
 QSpinBox::down-button, QDoubleSpinBox::down-button {
-    background-color: #fafaf7;
+    background-color: transparent;
     border: none;
     width: 18px;
+    margin: 1px 2px;
 }
 
 QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
 QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {
     background-color: #ece8df;
+}
+
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {
+    image: url(@iconos/arriba.png);
+    width: 10px;
+    height: 10px;
+}
+
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {
+    image: url(@iconos/abajo.png);
+    width: 10px;
+    height: 10px;
 }
 
 /* ── Checkbox / Radio ─────────────────────────────────────────── */
@@ -406,7 +424,7 @@ QCheckBox::indicator:hover, QRadioButton::indicator:hover {
 QCheckBox::indicator:checked {
     background-color: #c1521f;
     border-color: #c1521f;
-    image: url();  /* TODO: agregar SVG check si querés ícono */
+    image: url(@iconos/tilde.png);
 }
 
 QRadioButton::indicator:checked {
@@ -430,12 +448,28 @@ QTabBar {
 QTabBar::tab {
     background-color: transparent;
     color: #6f6a5d;
-    padding: 9px 22px;
-    margin: 5px 6px;
+    padding: 9px 15px;
+    margin: 5px 3px;
     border: none;
     border-radius: 9px;
     font-weight: 600;
     min-width: 64px;
+}
+
+/* Pantalla angosta o Windows al 125%: todas las pestañas a la vista. */
+QTabBar[angosta="true"]::tab {
+    padding: 9px 9px;
+    margin: 5px 1px;
+    min-width: 0;
+}
+
+QTabBar::scroller { width: 44px; }
+
+QTabBar QToolButton {
+    background: #ffffff;
+    border: 1px solid #dcd6c8;
+    border-radius: 6px;
+    margin: 8px 1px;
 }
 
 QTabBar::tab:hover {
@@ -702,7 +736,7 @@ QStatusBar::item {
 
 /* ── Splitter ─────────────────────────────────────────────────── */
 QSplitter::handle {
-    background-color: #ece8df;
+    background-color: transparent;
 }
 
 QSplitter::handle:horizontal { width: 1px; }

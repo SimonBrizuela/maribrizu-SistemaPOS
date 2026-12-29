@@ -32,8 +32,7 @@ class PromosReadOnlyView(QWidget):
         # ── Encabezado ──
         header_row = QHBoxLayout()
         title = QLabel('Promociones Activas')
-        title.setFont(QFont('Segoe UI', 15, QFont.Bold))
-        title.setStyleSheet('color: #1c1c1e;')
+        title.setObjectName('tituloVista')
         header_row.addWidget(title)
         header_row.addStretch()
 
@@ -110,7 +109,7 @@ class PromosReadOnlyView(QWidget):
             if fb and fb.enabled:
                 promos = fb.download_promociones()
             else:
-                error = 'Firebase no disponible'
+                error = 'Sin conexión con la nube: no se pueden ver las promociones.'
         except Exception as e:
             error = str(e)
         self._promos_ready.emit(promos, error or '')

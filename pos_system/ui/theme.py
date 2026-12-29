@@ -18,6 +18,10 @@ Uso típico:
 """
 from pathlib import Path
 
+# Qt busca las imágenes de un estilo desde la carpeta donde se abrió el
+# programa, así que van con la ruta completa.
+ICONOS = (Path(__file__).resolve().parent.parent / "assets" / "iconos").as_posix()
+
 # ── Tokens de color ─────────────────────────────────────────────────
 COLORS = {
     "bg":          "#ece4d2",
@@ -69,7 +73,7 @@ def load_qss(path: str | Path | None = None) -> str:
     p = Path(path)
     if not p.exists():
         return ""
-    return p.read_text(encoding="utf-8")
+    return p.read_text(encoding="utf-8").replace("@iconos", ICONOS)
 
 
 def apply_theme(app, qss_path: str | Path | None = None) -> None:

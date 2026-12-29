@@ -25,6 +25,7 @@ import platform
 
 from pos_system.models.cash_register import CashRegister
 from pos_system.utils.pdf_generator import PDFGenerator
+from pos_system.ui.tablas import alinear_cabecera, celda_plata
 from pos_system.utils.formato import plata
 
 class CashView(QWidget):
@@ -67,7 +68,7 @@ class CashView(QWidget):
         
         # Layout principal con splitter responsivo
         splitter = QSplitter(Qt.Horizontal)
-        splitter.setHandleWidth(6)
+        splitter.setHandleWidth(12)
         
         # ===== PANEL IZQUIERDO =====
         left_panel = QWidget()
@@ -76,12 +77,12 @@ class CashView(QWidget):
         left_column.setSpacing(12)
         
         # Estado de la caja (Card grande)
-        status_card = QWidget()
+        status_card = QFrame()
+        status_card.setObjectName('tarjetaCaja')
         status_card.setStyleSheet('''
-            QWidget {
+            QFrame#tarjetaCaja {
                 background-color: #ffffff;
-                border: 1.5px solid #dcd6c8;
-                border-top: 4px solid #c1521f;
+                border: 1px solid #dcd6c8;
                 border-radius: 12px;
             }
         ''')
@@ -91,14 +92,13 @@ class CashView(QWidget):
 
         status_header = QHBoxLayout()
         status_title = QLabel('Estado de Caja')
-        status_title.setFont(QFont('Segoe UI', 14, QFont.Bold))
-        status_title.setStyleSheet('color: #1c1c1e; background: transparent; border: none;')
+        status_title.setObjectName('tituloSeccion')
         status_header.addWidget(status_title, 1)
         status_card_layout.addLayout(status_header)
 
         sep = QFrame()
-        sep.setFrameShape(QFrame.HLine)
-        sep.setStyleSheet('color: #ece8df;')
+        sep.setFixedHeight(1)
+        sep.setStyleSheet('background: #ece8df; border: none;')
         status_card_layout.addWidget(sep)
         
         self.status_label = QLabel()
@@ -135,12 +135,12 @@ class CashView(QWidget):
         left_column.addWidget(self.close_btn)
         
         # Resumen de efectivo
-        summary_card = QWidget()
+        summary_card = QFrame()
+        summary_card.setObjectName('tarjetaCaja')
         summary_card.setStyleSheet('''
-            QWidget {
+            QFrame#tarjetaCaja {
                 background-color: #ffffff;
-                border: 1.5px solid #dcd6c8;
-                border-top: 4px solid #3d7a3a;
+                border: 1px solid #dcd6c8;
                 border-radius: 12px;
             }
         ''')
@@ -150,14 +150,13 @@ class CashView(QWidget):
 
         summary_header = QHBoxLayout()
         summary_title = QLabel('Resumen Financiero')
-        summary_title.setFont(QFont('Segoe UI', 13, QFont.Bold))
-        summary_title.setStyleSheet('color: #1c1c1e; background: transparent; border: none;')
+        summary_title.setObjectName('tituloSeccion')
         summary_header.addWidget(summary_title, 1)
         summary_card_layout.addLayout(summary_header)
 
         sep2 = QFrame()
-        sep2.setFrameShape(QFrame.HLine)
-        sep2.setStyleSheet('color: #ece8df;')
+        sep2.setFixedHeight(1)
+        sep2.setStyleSheet('background: #ece8df; border: none;')
         summary_card_layout.addWidget(sep2)
         
         self.summary_label = QLabel()
@@ -179,8 +178,7 @@ class CashView(QWidget):
         # Retiros del día
         retiros_header = QHBoxLayout()
         retiros_label = QLabel('Retiros del Día')
-        retiros_label.setFont(QFont('Segoe UI', 13, QFont.Bold))
-        retiros_label.setStyleSheet('color: #1c1c1e;')
+        retiros_label.setObjectName('tituloSeccion')
         retiros_header.addWidget(retiros_label)
         retiros_header.addStretch()
         
@@ -189,6 +187,7 @@ class CashView(QWidget):
         self.withdrawals_table = QTableWidget()
         self.withdrawals_table.setColumnCount(3)
         self.withdrawals_table.setHorizontalHeaderLabels(['Hora', 'Monto', 'Motivo'])
+        alinear_cabecera(self.withdrawals_table, derecha=(1,))
         self.withdrawals_table.verticalHeader().setVisible(False)
         self.withdrawals_table.setMaximumHeight(220)
         from PyQt5.QtWidgets import QHeaderView as QHV2
@@ -200,8 +199,7 @@ class CashView(QWidget):
         # Historial de cajas
         history_header = QHBoxLayout()
         history_label = QLabel('Historial de Cajas')
-        history_label.setFont(QFont('Segoe UI', 13, QFont.Bold))
-        history_label.setStyleSheet('color: #1c1c1e;')
+        history_label.setObjectName('tituloSeccion')
         history_header.addWidget(history_label)
         history_header.addStretch()
         
@@ -212,6 +210,7 @@ class CashView(QWidget):
         self.history_table.setHorizontalHeaderLabels([
             'Fecha Apertura', 'Fecha Cierre', 'Inicial', 'Ventas', 'Retiros', 'Final'
         ])
+        alinear_cabecera(self.history_table, derecha=(2, 3, 4, 5))
         self.history_table.verticalHeader().setVisible(False)
         self.history_table.setAlternatingRowColors(True)
         from PyQt5.QtWidgets import QHeaderView as QHV3
@@ -253,7 +252,7 @@ class CashView(QWidget):
                 f"<b>Monto Inicial:</b> {plata(cash_summary['initial_amount'])}<br>"
                 f"<b>Ventas en Efectivo:</b> +{plata(cash_summary['cash_sales'])}<br>"
                 f"<b>Ventas por Transferencia:</b> {plata(cash_summary['transfer_sales'])}<br>"
-                f"<b>Retiros:</b> -{plata(cash_summary['withdrawals'])}<br>"
+                f"<b>Retiros:</b> {'-' if cash_summary['withdrawals'] else ''}{plata(cash_summary['withdrawals'])}<br>"
                 f"<b style='font-size: 14pt; color: #3d7a3a;'>Efectivo en Caja:</b> "
                 f"<b style='font-size: 14pt; color: #3d7a3a;'>{plata(cash_summary['cash_in_drawer'])}</b>"
             )
@@ -267,7 +266,7 @@ class CashView(QWidget):
                 self.withdrawals_table.setItem(row, 0, 
                     QTableWidgetItem(created_at.strftime('%H:%M:%S')))
                 self.withdrawals_table.setItem(row, 1, 
-                    QTableWidgetItem(plata(withdrawal['amount'])))
+                    celda_plata(plata(withdrawal['amount'])))
                 self.withdrawals_table.setItem(row, 2, 
                     QTableWidgetItem(withdrawal['reason']))
         else:
@@ -301,15 +300,15 @@ class CashView(QWidget):
                 self.history_table.setItem(row, 1, QTableWidgetItem('En curso'))
                 
             self.history_table.setItem(row, 2, 
-                QTableWidgetItem(plata(register['initial_amount'])))
+                celda_plata(plata(register['initial_amount'])))
             self.history_table.setItem(row, 3, 
-                QTableWidgetItem(plata(register['total_sales'])))
+                celda_plata(plata(register['total_sales'])))
             self.history_table.setItem(row, 4, 
-                QTableWidgetItem(plata(register['withdrawals'])))
+                celda_plata(plata(register['withdrawals'])))
             
             if register['final_amount'] is not None:
                 self.history_table.setItem(row, 5, 
-                    QTableWidgetItem(plata(register['final_amount'])))
+                    celda_plata(plata(register['final_amount'])))
             else:
                 self.history_table.setItem(row, 5, QTableWidgetItem('-'))
                 
@@ -488,13 +487,13 @@ class OpenCashDialog(QDialog):
         
         layout = QFormLayout(self)
         
-        self.amount_input = PriceInput(placeholder='0.00')
-        self.amount_input.setFont(QFont('Arial', 10))
+        self.amount_input = PriceInput(placeholder='0')
+        self.amount_input.setFont(QFont('Segoe UI', 10))
         layout.addRow('Monto Inicial ($):', self.amount_input)
         
         self.notes_input = QTextEdit()
         self.notes_input.setMaximumHeight(80)
-        self.notes_input.setFont(QFont('Arial', 10))
+        self.notes_input.setFont(QFont('Segoe UI', 10))
         layout.addRow('Notas (opcional):', self.notes_input)
         
         buttons_layout = QHBoxLayout()
@@ -522,13 +521,13 @@ class WithdrawalDialog(QDialog):
         
         layout = QFormLayout(self)
         
-        self.amount_input = PriceInput(placeholder='0.00')
-        self.amount_input.setFont(QFont('Arial', 10))
+        self.amount_input = PriceInput(placeholder='0')
+        self.amount_input.setFont(QFont('Segoe UI', 10))
         layout.addRow('Monto a Retirar ($):', self.amount_input)
         
         self.reason_input = QTextEdit()
         self.reason_input.setMaximumHeight(80)
-        self.reason_input.setFont(QFont('Arial', 10))
+        self.reason_input.setFont(QFont('Segoe UI', 10))
         layout.addRow('Motivo del Retiro:', self.reason_input)
         
         buttons_layout = QHBoxLayout()
@@ -583,7 +582,7 @@ class CloseCashDialog(QDialog):
                 QLabel(plata(self.closing_report['withdrawals'])))
             
             expected_label = QLabel(plata(self.closing_report['expected_amount']))
-            expected_label.setFont(QFont('Arial', 12, QFont.Bold))
+            expected_label.setFont(QFont('Segoe UI', 12, QFont.Bold))
             expected_label.setStyleSheet('color: #3d7a3a;')
             summary_layout.addRow('Efectivo Esperado en Caja:', expected_label)
             
@@ -593,15 +592,15 @@ class CloseCashDialog(QDialog):
         # Monto final
         form_layout = QFormLayout()
         
-        self.final_amount_input = PriceInput(placeholder='0.00')
-        self.final_amount_input.setFont(QFont('Arial', 10))
+        self.final_amount_input = PriceInput(placeholder='0')
+        self.final_amount_input.setFont(QFont('Segoe UI', 10))
         if self.closing_report:
             self.final_amount_input.setValue(self.closing_report['expected_amount'])
         form_layout.addRow('Efectivo Real Contado ($):', self.final_amount_input)
         
         self.notes_input = QTextEdit()
         self.notes_input.setMaximumHeight(80)
-        self.notes_input.setFont(QFont('Arial', 10))
+        self.notes_input.setFont(QFont('Segoe UI', 10))
         form_layout.addRow('Notas (opcional):', self.notes_input)
         
         layout.addLayout(form_layout)
@@ -611,7 +610,7 @@ class CloseCashDialog(QDialog):
         
         ok_btn = QPushButton('Cerrar Caja')
         ok_btn.setObjectName('btnDanger')
-        ok_btn.setFont(QFont('Arial', 10, QFont.Bold))
+        ok_btn.setFont(QFont('Segoe UI', 10, QFont.Bold))
         ok_btn.clicked.connect(self.accept)
         buttons_layout.addWidget(ok_btn)
         

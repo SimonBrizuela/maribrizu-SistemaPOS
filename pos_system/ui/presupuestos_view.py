@@ -14,16 +14,16 @@ from PyQt5.QtWidgets import (
 
 from pos_system.database.db_manager import DatabaseManager
 from pos_system.models.presupuesto import Presupuesto
+from pos_system.ui.tablas import alinear_cabecera, llenando
+from pos_system.ui.tablas import alinear_cabecera
+from pos_system.utils.formato import fecha_ar, plata
 from pos_system.utils.pdf_generator import PDFGenerator
 
 logger = logging.getLogger(__name__)
 
 
 def _money(v):
-    try:
-        return f"$ {float(v):,.2f}".replace(',', '#').replace('.', ',').replace('#', '.')
-    except Exception:
-        return f"$ {v}"
+    return plata(v)
 
 
 def _fmt_qty(q):
@@ -39,10 +39,15 @@ _ESTADO_LABEL = {
 }
 _ESTADO_COLOR = {
     'pendiente':   ('#fff8ee', '#c1521f'),  # bg, fg
-    'vencido':     ('#f0f0f0', '#65676b'),
+    'vencido':     ('#f0f0f0', '#6f6a5d'),
     'convertido':  ('#e8f6ec', '#2e7d32'),
-    'anulado':     ('#fff0f0', '#c0392b'),
+    'anulado':     ('#fff0f0', '#a01616'),
 }
+
+
+_BOTON_APAGADO = (
+    'QPushButton:disabled { background:#fafaf7; color:#9b958a; border:1px solid #ece8df; }'
+)
 
 
 class PresupuestosView(QWidget):
@@ -72,7 +77,7 @@ class PresupuestosView(QWidget):
         # Header: título + búsqueda + refresh
         header = QHBoxLayout()
         title = QLabel('Presupuestos')
-        title.setFont(QFont('Segoe UI', 14, QFont.Bold))
+        title.setObjectName('tituloVista')
         header.addWidget(title)
         header.addStretch(1)
 
@@ -113,7 +118,7 @@ class PresupuestosView(QWidget):
         chips.addStretch(1)
         # contador grande con el total
         self.lbl_count = QLabel('— resultados')
-        self.lbl_count.setStyleSheet('color:#65676b; font-size:12px;')
+        self.lbl_count.setStyleSheet('color:#6f6a5d; font-size:12px;')
         chips.addWidget(self.lbl_count)
         root.addLayout(chips)
         # Selección inicial
@@ -130,6 +135,7 @@ class PresupuestosView(QWidget):
         self.table.setHorizontalHeaderLabels(
             ['Número', 'Fecha', 'Cliente', 'Items', 'Total', 'Validez', 'Estado']
         )
+        alinear_cabecera(self.table, derecha=(4,), centro=(3, 5, 6))
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -137,8 +143,8 @@ class PresupuestosView(QWidget):
         self.table.setAlternatingRowColors(True)
         self.table.setStyleSheet(
             'QTableWidget { font-size: 12px; }'
-            'QHeaderView::section { background:#f5f5f5; padding:6px; font-weight:600; border:none;'
-            ' border-bottom:1px solid #e4e6eb; }'
+            'QHeaderView::section { background:#fafaf7; padding:6px; font-weight:600; border:none;'
+            ' border-bottom:1px solid #dcd6c8; }'
             'QTableWidget::item { padding: 6px; }'
             'QTableWidget::item:selected { background:#7b3fa6; color:white; }'
         )
@@ -163,8 +169,9 @@ class PresupuestosView(QWidget):
 
     def _build_detail_panel(self):
         panel = QFrame()
+        panel.setObjectName('detallePres')
         panel.setStyleSheet(
-            'QFrame { background:#fafafa; border:1px solid #e4e6eb; border-radius:8px; }'
+            'QFrame#detallePres { background:#fafaf7; border:1px solid #dcd6c8; border-radius:8px; }'
         )
         v = QVBoxLayout(panel)
         v.setContentsMargins(14, 14, 14, 14)
@@ -172,16 +179,16 @@ class PresupuestosView(QWidget):
 
         self.lbl_pres_title = QLabel('Seleccioná un presupuesto')
         self.lbl_pres_title.setFont(QFont('Segoe UI', 13, QFont.Bold))
-        self.lbl_pres_title.setStyleSheet('color:#7b3fa6;')
+        self.lbl_pres_title.setStyleSheet('color:#7b3fa6; font-size:14px;')
         v.addWidget(self.lbl_pres_title)
 
         self.lbl_pres_meta = QLabel('')
-        self.lbl_pres_meta.setStyleSheet('color:#65676b; font-size:11px;')
+        self.lbl_pres_meta.setStyleSheet('color:#6f6a5d; font-size:11px;')
         self.lbl_pres_meta.setWordWrap(True)
         v.addWidget(self.lbl_pres_meta)
 
         self.lbl_pres_cliente = QLabel('')
-        self.lbl_pres_cliente.setStyleSheet('font-size:12px; color:#1c1e21;')
+        self.lbl_pres_cliente.setStyleSheet('font-size:12px; color:#1c1c1e;')
         self.lbl_pres_cliente.setWordWrap(True)
         v.addWidget(self.lbl_pres_cliente)
 
@@ -189,13 +196,14 @@ class PresupuestosView(QWidget):
         self.detail_table = QTableWidget()
         self.detail_table.setColumnCount(4)
         self.detail_table.setHorizontalHeaderLabels(['Producto', 'Cant.', 'P. Unit.', 'Subtotal'])
+        alinear_cabecera(self.detail_table, derecha=(2, 3), centro=(1,))
         self.detail_table.verticalHeader().setVisible(False)
         self.detail_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.detail_table.setSelectionMode(QAbstractItemView.NoSelection)
         self.detail_table.setStyleSheet(
-            'QTableWidget { font-size: 11px; background:white; border:1px solid #e4e6eb; }'
-            'QHeaderView::section { background:#f5f5f5; padding:4px; font-weight:600; border:none;'
-            ' border-bottom:1px solid #e4e6eb; }'
+            'QTableWidget { font-size: 11px; background:white; border:1px solid #dcd6c8; }'
+            'QHeaderView::section { background:#fafaf7; padding:4px; font-weight:600; border:none;'
+            ' border-bottom:1px solid #dcd6c8; }'
         )
         h = self.detail_table.horizontalHeader()
         h.setSectionResizeMode(0, QHeaderView.Stretch)
@@ -207,7 +215,7 @@ class PresupuestosView(QWidget):
         self.lbl_pres_total = QLabel('')
         self.lbl_pres_total.setAlignment(Qt.AlignRight)
         self.lbl_pres_total.setStyleSheet(
-            'font-size:14px; font-weight:700; color:#1c1e21; padding:4px 0;'
+            'font-size:14px; font-weight:700; color:#1c1c1e; padding:4px 0;'
         )
         v.addWidget(self.lbl_pres_total)
 
@@ -229,9 +237,10 @@ class PresupuestosView(QWidget):
         self.btn_anular.setMinimumHeight(34)
         self.btn_anular.setCursor(Qt.PointingHandCursor)
         self.btn_anular.setStyleSheet(
-            'QPushButton { background:#fff0f0; color:#c0392b; border:1px solid #f5c6cb;'
+            'QPushButton { background:#fff0f0; color:#a01616; border:1px solid #f5c6cb;'
             ' border-radius:6px; padding:4px 12px; font-weight:600; }'
             'QPushButton:hover { background:#ffd9d9; }'
+            + _BOTON_APAGADO
         )
         self.btn_anular.clicked.connect(self._anular)
 
@@ -240,9 +249,10 @@ class PresupuestosView(QWidget):
         self.btn_delete.setCursor(Qt.PointingHandCursor)
         self.btn_delete.setToolTip('Quita el presupuesto del listado (soft-delete)')
         self.btn_delete.setStyleSheet(
-            'QPushButton { background:white; color:#c0392b; border:1px solid #c0392b;'
+            'QPushButton { background:white; color:#a01616; border:1px solid #a01616;'
             ' border-radius:6px; padding:4px 12px; font-weight:600; }'
-            'QPushButton:hover { background:#c0392b; color:white; }'
+            'QPushButton:hover { background:#a01616; color:white; }'
+            + _BOTON_APAGADO
         )
         self.btn_delete.clicked.connect(self._delete)
 
@@ -281,13 +291,13 @@ class PresupuestosView(QWidget):
             if btn.isChecked():
                 btn.setStyleSheet(
                     'QPushButton { background:#7b3fa6; color:white; border:none;'
-                    ' border-radius:18px; padding:6px 16px; font-weight:700; font-size:12px; }'
+                    ' border-radius:15px; padding:6px 16px; font-weight:700; font-size:12px; }'
                 )
             else:
                 btn.setStyleSheet(
-                    'QPushButton { background:#f0f2f5; color:#1c1e21; border:1px solid #e4e6eb;'
-                    ' border-radius:18px; padding:6px 16px; font-weight:600; font-size:12px; }'
-                    'QPushButton:hover { background:#e4e6eb; }'
+                    'QPushButton { background:#fafaf7; color:#1c1c1e; border:1px solid #dcd6c8;'
+                    ' border-radius:15px; padding:6px 16px; font-weight:600; font-size:12px; }'
+                    'QPushButton:hover { background:#dcd6c8; }'
                 )
 
     def _on_search_changed(self, text):
@@ -313,43 +323,41 @@ class PresupuestosView(QWidget):
         self._populate_table(rows)
 
     def _populate_table(self, rows):
-        self.table.setRowCount(len(rows))
-        for i, r in enumerate(rows):
-            numero = int(r.get('numero') or 0)
-            cliente = r.get('cliente_nombre') or 'Consumidor Final'
-            fecha = str(r.get('fecha_emision') or '')[:16].replace('T', ' ')
-            validez = str(r.get('fecha_validez') or '')[:10]
-            total = r.get('total') or 0
-            estado = r.get('estado') or 'pendiente'
+        items_por_pres = self._contar_items()
+        with llenando(self.table):
+            self.table.setRowCount(len(rows))
+            for i, r in enumerate(rows):
+                numero = int(r.get('numero') or 0)
+                cliente = r.get('cliente_nombre') or 'Consumidor Final'
+                fecha = fecha_ar(r.get('fecha_emision'))
+                validez = fecha_ar(r.get('fecha_validez'), con_hora=False)
+                total = r.get('total') or 0
+                estado = r.get('estado') or 'pendiente'
 
-            self._set_cell(i, 0, f'P-{numero:05d}', bold=True)
-            self._set_cell(i, 1, fecha)
-            self._set_cell(i, 2, cliente)
+                self._set_cell(i, 0, f'P-{numero:05d}', bold=True)
+                self._set_cell(i, 1, fecha)
+                self._set_cell(i, 2, cliente)
+                self._set_cell(i, 3, str(items_por_pres.get(r['id'], 0)), align=Qt.AlignCenter)
 
-            # Items count: requiere subquery; lo vamos a inferir por id si está disponible
-            items_count = self._count_items(r['id'])
-            self._set_cell(i, 3, str(items_count), align=Qt.AlignCenter)
+                self._set_cell(i, 4, _money(total), align=Qt.AlignRight, bold=True)
+                self._set_cell(i, 5, validez, align=Qt.AlignCenter)
 
-            self._set_cell(i, 4, _money(total), align=Qt.AlignRight, bold=True)
-            self._set_cell(i, 5, validez, align=Qt.AlignCenter)
+                estado_item = QTableWidgetItem(_ESTADO_LABEL.get(estado, estado))
+                bg, fg = _ESTADO_COLOR.get(estado, ('#f0f0f0', '#6f6a5d'))
+                estado_item.setBackground(QColor(bg))
+                estado_item.setForeground(QColor(fg))
+                f = estado_item.font()
+                f.setBold(True)
+                estado_item.setFont(f)
+                estado_item.setTextAlignment(Qt.AlignCenter)
+                estado_item.setData(Qt.UserRole, r['id'])  # guardamos id para selección
+                self.table.setItem(i, 6, estado_item)
 
-            estado_item = QTableWidgetItem(_ESTADO_LABEL.get(estado, estado))
-            bg, fg = _ESTADO_COLOR.get(estado, ('#f0f0f0', '#65676b'))
-            estado_item.setBackground(QColor(bg))
-            estado_item.setForeground(QColor(fg))
-            f = estado_item.font()
-            f.setBold(True)
-            estado_item.setFont(f)
-            estado_item.setTextAlignment(Qt.AlignCenter)
-            estado_item.setData(Qt.UserRole, r['id'])  # guardamos id para selección
-            self.table.setItem(i, 6, estado_item)
-
-    def _count_items(self, pres_id):
+    def _contar_items(self):
+        """Renglones de cada presupuesto, en una sola consulta."""
         rows = self.db.execute_query(
-            "SELECT COUNT(*) as c FROM presupuesto_items WHERE presupuesto_id = ?",
-            (pres_id,)
-        )
-        return rows[0]['c'] if rows else 0
+            "SELECT presupuesto_id, COUNT(*) AS c FROM presupuesto_items GROUP BY presupuesto_id")
+        return {r['presupuesto_id']: r['c'] for r in rows or []}
 
     def _set_cell(self, row, col, text, align=None, bold=False):
         item = QTableWidgetItem(str(text))
@@ -392,12 +400,12 @@ class PresupuestosView(QWidget):
     def _render_detail(self, pres):
         numero = int(pres.get('numero') or 0)
         estado = pres.get('estado') or 'pendiente'
-        bg, fg = _ESTADO_COLOR.get(estado, ('#f0f0f0', '#65676b'))
+        bg, fg = _ESTADO_COLOR.get(estado, ('#f0f0f0', '#6f6a5d'))
         self.lbl_pres_title.setText(f"P-{numero:05d}  ·  {_ESTADO_LABEL.get(estado, estado)}")
         self.lbl_pres_title.setStyleSheet(f"color:{fg}; background:{bg}; padding:6px 10px; border-radius:6px;")
 
-        fecha_em = str(pres.get('fecha_emision') or '')[:16].replace('T', ' ')
-        validez = str(pres.get('fecha_validez') or '')[:10]
+        fecha_em = fecha_ar(pres.get('fecha_emision'))
+        validez = fecha_ar(pres.get('fecha_validez'), con_hora=False)
         cajero = pres.get('cajero_nombre') or '—'
         meta = (
             f"<b>Emitido:</b> {fecha_em} &nbsp;·&nbsp; "
@@ -412,9 +420,9 @@ class PresupuestosView(QWidget):
         cli = pres.get('cliente_nombre') or 'Consumidor Final'
         extras = []
         if pres.get('cliente_telefono'):
-            extras.append(f"📞 {pres['cliente_telefono']}")
+            extras.append(f"Tel. {pres['cliente_telefono']}")
         if pres.get('cliente_email'):
-            extras.append(f"✉ {pres['cliente_email']}")
+            extras.append(str(pres['cliente_email']))
         cli_html = f"<b>{cli}</b>"
         if extras:
             cli_html += '<br/>' + ' · '.join(extras)

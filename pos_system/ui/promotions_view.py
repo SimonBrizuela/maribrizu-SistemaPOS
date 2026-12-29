@@ -39,8 +39,7 @@ class PromotionsView(QWidget):
 
         # Título
         title = QLabel('Promociones y Descuentos')
-        title.setFont(QFont('Segoe UI', 16, QFont.Bold))
-        title.setStyleSheet('color: #2c3e50; padding: 6px 0;')
+        title.setObjectName('tituloVista')
         layout.addWidget(title)
 
         sub = QLabel('Creá descuentos por %, fijos, 2x1, NxM y packs que se aplican automáticamente en ventas.')

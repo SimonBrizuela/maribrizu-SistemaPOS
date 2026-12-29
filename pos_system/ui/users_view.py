@@ -37,8 +37,7 @@ class UsersView(QWidget):
         header_layout = QHBoxLayout()
 
         icon_title = QLabel('Gestión de Cajeros')
-        icon_title.setFont(QFont('Segoe UI', 17, QFont.Bold))
-        icon_title.setStyleSheet('color: #1c1c1e;')
+        icon_title.setObjectName('tituloVista')
         header_layout.addWidget(icon_title)
         header_layout.addStretch()
 

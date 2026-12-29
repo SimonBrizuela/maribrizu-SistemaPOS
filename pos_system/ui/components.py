@@ -6,7 +6,7 @@ from PyQt5.QtWidgets import (QMessageBox, QDialog, QVBoxLayout, QHBoxLayout,
 from PyQt5.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve, pyqtSignal, QPoint
 from PyQt5.QtGui import QFont, QColor
 
-from pos_system.utils.formato import leer_plata
+from pos_system.utils.formato import leer_plata, numero_ar
 
 
 class MessageBox:
@@ -68,7 +68,7 @@ class PriceInput(QFrame):
     Uso:
         inp = PriceInput(placeholder='0.00', prefix='$ ')
         inp.value()          → float
-        inp.setValue(1500)   → muestra '1500.00'
+        inp.setValue(1500)   → muestra '1500'
         inp.clear_value()    → vuelve a vacío
     """
     from PyQt5.QtCore import pyqtSignal as _sig
@@ -76,8 +76,8 @@ class PriceInput(QFrame):
 
     def __init__(self, parent=None, placeholder='Ingresar monto...', prefix='$ ', font_size=11):
         from PyQt5.QtWidgets import QLineEdit, QHBoxLayout
-        from PyQt5.QtGui import QDoubleValidator, QFont
-        from PyQt5.QtCore import Qt
+        from PyQt5.QtGui import QRegExpValidator, QFont
+        from PyQt5.QtCore import Qt, QRegExp
         super().__init__(parent)
         self.setObjectName('priceInputFrame')
         self._prefix = prefix
@@ -93,9 +93,11 @@ class PriceInput(QFrame):
         self._edit.setMinimumHeight(36)
 
         # Solo acepta números decimales positivos
-        validator = QDoubleValidator(0.0, 999999999.0, 2, self._edit)
-        validator.setNotation(QDoubleValidator.StandardNotation)
-        self._edit.setValidator(validator)
+        # ("1500", "1.500", "1500,50" o "1500.50"). El validador de Qt usaba el
+        # idioma de Windows: con lo ya cargado ("3500.00") no dejaba corregir
+        # una cifra, había que borrar todo y escribir de nuevo.
+        self._edit.setValidator(QRegExpValidator(
+            QRegExp(r'(\d{0,9}|\d{1,3}(\.\d{3}){1,2})([.,]\d{0,2})?'), self._edit))
 
         # Estilo limpio
         self._edit.setStyleSheet(f"""
@@ -156,7 +158,8 @@ class PriceInput(QFrame):
         if val is None or val == 0 or val == 0.0:
             self._edit.clear()
         else:
-            self._edit.setText(f'{float(val):.2f}')
+            # Sin puntos de miles: borrar una cifra de "1.500" dejaría "1.50".
+            self._edit.setText(numero_ar(val).replace('.', ''))
 
     def clear_value(self):
         self._edit.clear()

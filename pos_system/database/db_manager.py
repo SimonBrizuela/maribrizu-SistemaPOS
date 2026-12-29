@@ -1184,6 +1184,11 @@ class DatabaseManager:
 
                 for loser in losers:
                     lid = loser['id']
+                    if (str(loser['name']).startswith('[DUPLICADO] ')
+                            and not loser['firebase_id'] and loser['stock'] == 0):
+                        # Ya quedó apartado en un arranque anterior. Volver a
+                        # escribirlo cada vez costaba casi un segundo por día.
+                        continue
                     sales_ref = self.execute_query(
                         "SELECT 1 FROM sale_items WHERE product_id = ? LIMIT 1",
                         (lid,)

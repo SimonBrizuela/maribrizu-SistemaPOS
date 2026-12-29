@@ -9,6 +9,7 @@ from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
 from pos_system.database.db_manager import DatabaseManager
 from pos_system.models.observation import Observation
 from pos_system.utils.firebase_sync import get_firebase_sync, now_ar, _get_pc_id
+from pos_system.utils.formato import fecha_ar
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,7 @@ class NewObservationDialog(QDialog):
 
         btns = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         btns.button(QDialogButtonBox.Save).setText('Guardar')
+        btns.button(QDialogButtonBox.Save).setObjectName('btnSuccess')
         btns.button(QDialogButtonBox.Cancel).setText('Cancelar')
         btns.accepted.connect(self._on_ok)
         btns.rejected.connect(self.reject)
@@ -70,8 +72,7 @@ class ObservationsView(QWidget):
 
         header = QHBoxLayout()
         title = QLabel('Observaciones')
-        title.setFont(QFont('Segoe UI', 15, QFont.Bold))
-        title.setStyleSheet('color: #1c1c1e;')
+        title.setObjectName('tituloVista')
         header.addWidget(title)
         header.addStretch()
 
@@ -107,6 +108,19 @@ class ObservationsView(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         self.list_container = QWidget()
+        # Un estilo para toda la lista: uno por tarjeta hacía que abrir la
+        # pestaña tardara un cuarto de segundo.
+        self.list_container.setStyleSheet('''
+            QFrame#obsGeneral { background: white; border: 1px solid #dcd6c8; border-radius: 8px; }
+            QFrame#obsVenta { background: white; border: 1px solid #c1521f; border-radius: 8px; }
+            QLabel#obsMeta { color: #5a5448; font-size: 9pt; border: none; }
+            QLabel#obsTexto { color: #1c1c1e; font-size: 11pt; border: none; padding-top: 2px; }
+            QLabel#obsVentaNro { color: #a3441a; font-size: 9pt; border: none; }
+            QPushButton#obsEliminar { background: transparent; color: #a01616;
+                                      border: 1px solid #a01616; padding: 2px 10px;
+                                      border-radius: 4px; font-size: 9pt; }
+            QPushButton#obsEliminar:hover { background: #fbe5e5; }
+        ''')
         self.list_layout = QVBoxLayout(self.list_container)
         self.list_layout.setContentsMargins(0, 0, 0, 0)
         self.list_layout.setSpacing(8)
@@ -136,22 +150,18 @@ class ObservationsView(QWidget):
     def _make_card(self, row: dict) -> QWidget:
         card = QFrame()
         ctx = str(row.get('context') or 'general')
-        border = '#c1521f' if ctx == 'sale' else '#dcd6c8'
-        card.setStyleSheet(f'''
-            QFrame {{ background: white; border: 1px solid {border};
-                      border-radius: 8px; }}
-        ''')
+        card.setObjectName('obsVenta' if ctx == 'sale' else 'obsGeneral')
         lyt = QVBoxLayout(card)
         lyt.setContentsMargins(12, 10, 12, 10)
         lyt.setSpacing(4)
 
         meta_row = QHBoxLayout()
         author = row.get('created_by_name') or 'Anónimo'
-        when = row.get('created_at') or ''
+        when = fecha_ar(row.get('created_at'))
         tag = 'Venta' if ctx == 'sale' else 'General'
 
         meta_lbl = QLabel(f"<b>{author}</b>  ·  {when}  ·  <span style='color:#6f6a5d;'>{tag}</span>")
-        meta_lbl.setStyleSheet('color: #5a5448; font-size: 9pt; border: none;')
+        meta_lbl.setObjectName('obsMeta')
         meta_row.addWidget(meta_lbl)
         meta_row.addStretch()
 
@@ -161,12 +171,7 @@ class ObservationsView(QWidget):
         if is_admin or own:
             del_btn = QPushButton('Eliminar')
             del_btn.setCursor(Qt.PointingHandCursor)
-            del_btn.setStyleSheet('''
-                QPushButton { background: transparent; color: #dc2626;
-                              border: 1px solid #a01616; padding: 2px 10px;
-                              border-radius: 4px; font-size: 9pt; }
-                QPushButton:hover { background: #fbe5e5; }
-            ''')
+            del_btn.setObjectName('obsEliminar')
             del_btn.clicked.connect(lambda _=False, r=row: self._on_delete(r))
             meta_row.addWidget(del_btn)
 
@@ -174,12 +179,13 @@ class ObservationsView(QWidget):
 
         text_lbl = QLabel(str(row.get('text') or ''))
         text_lbl.setWordWrap(True)
-        text_lbl.setStyleSheet('color: #1c1c1e; font-size: 11pt; border: none; padding-top: 2px;')
+        text_lbl.setObjectName('obsTexto')
+        text_lbl.setIndent(0)
         lyt.addWidget(text_lbl)
 
         if ctx == 'sale' and row.get('sale_id'):
             sale_lbl = QLabel(f"Venta #{row.get('sale_id')}")
-            sale_lbl.setStyleSheet('color: #a3441a; font-size: 9pt; border: none;')
+            sale_lbl.setObjectName('obsVentaNro')
             lyt.addWidget(sale_lbl)
 
         return card
