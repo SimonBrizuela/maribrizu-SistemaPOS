@@ -12,6 +12,7 @@ from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTableWidget,
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QFont, QColor
 
+from pos_system.ui.tablas import alinear_cabecera
 from pos_system.models.user import User, ROLES
 from pos_system.database.db_manager import DatabaseManager
 
@@ -65,8 +66,8 @@ class UsersView(QWidget):
 
         # ── Banner informativo ────────────────────────────────────────────
         info_banner = QLabel(
-            'Los cajeros pueden acceder a  Ventas, Historial y Caja.  '
-            'Solo el administrador ve Productos, Promociones, Fiscal y esta sección.'
+            'Los cajeros ven Ventas, Fiados, Historial, Promociones, Presupuestos, Observaciones y Pedidos web. '
+            'Caja, Productos, Cajeros y Fiscal son solo del administrador.'
         )
         info_banner.setStyleSheet(
             'background: #fbeee5; color: #b07020; border: 1.5px solid #b07020; '
@@ -82,6 +83,7 @@ class UsersView(QWidget):
         self.table.setHorizontalHeaderLabels([
             'ID', 'Usuario', 'Nombre Completo', 'Rol', 'Estado', 'Último Acceso'
         ])
+        alinear_cabecera(self.table, centro=(0, 3, 4))
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setAlternatingRowColors(True)

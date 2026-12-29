@@ -133,7 +133,7 @@ class PresupuestosView(QWidget):
         self.table = QTableWidget()
         self.table.setColumnCount(7)
         self.table.setHorizontalHeaderLabels(
-            ['Número', 'Fecha', 'Cliente', 'Items', 'Total', 'Validez', 'Estado']
+            ['Número', 'Fecha', 'Cliente', 'Ítems', 'Total', 'Validez', 'Estado']
         )
         alinear_cabecera(self.table, derecha=(4,), centro=(3, 5, 6))
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -530,7 +530,7 @@ class PresupuestosView(QWidget):
         numero = int(self._current_pres.get('numero') or 0)
         reply = QMessageBox.question(
             self, 'Convertir a venta',
-            f'Cargar los items del presupuesto P-{numero:05d} al carrito de Ventas?\n\n'
+            f'Cargar los ítems del presupuesto P-{numero:05d} al carrito de Ventas?\n\n'
             f'Después de cobrar, este presupuesto quedará marcado como CONVERTIDO.',
             QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes
         )
@@ -587,7 +587,7 @@ class PresupuestosView(QWidget):
                 detalle = '\n'.join(f'•  {n}' for n in a_recargar)
                 QMessageBox.warning(
                     self, 'Carrito cargado',
-                    f'Se cargaron {cargados} de {len(items)} items al carrito.\n\n'
+                    f'Se cargaron {cargados} de {len(items)} ítems al carrito.\n\n'
                     f'Estos se venden por pack, rollo o variedad y hay que '
                     f'cargarlos desde el buscador para que descuenten bien el '
                     f'stock:\n\n{detalle}\n\n'
@@ -596,7 +596,7 @@ class PresupuestosView(QWidget):
             else:
                 QMessageBox.information(
                     self, 'Carrito cargado',
-                    f'Se cargaron {len(items)} items al carrito.\n'
+                    f'Se cargaron {len(items)} ítems al carrito.\n'
                     f'Cobrá normalmente para concretar la conversión.'
                 )
         except Exception as e:

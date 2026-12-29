@@ -154,7 +154,7 @@ def aplicar_venta(unidades, contenido, restante, cantidad, vender_por,
 
     if vender_por == 'conjunto':
         if unidades < cantidad:
-            return False, f'Solo hay {format_num(unidades)} cerrado(s)', unidades, restante
+            return False, f'Solo hay {format_num(unidades)} {plural("cerrado", unidades)}', unidades, restante
         return True, '', unidades - cantidad, restante
 
     cantidad_base = cantidad
@@ -193,7 +193,7 @@ def aplicar_venta(unidades, contenido, restante, cantidad, vender_por,
 # ---------- Estilos (paleta del tema Graphite) -----------------------------
 from pos_system.ui.theme import COLORS as _GC
 from pos_system.models.conjunto import nombre_entero  # noqa: E402
-from pos_system.utils.formato import plata  # noqa: E402
+from pos_system.utils.formato import plata, plural  # noqa: E402
 
 DIALOG_BG     = '#f4f1ea'   # más contrastado contra las cards blancas
 HEADER_BG     = _GC['surface']
@@ -1708,7 +1708,7 @@ class ConjuntoDialog(QDialog):
         venta_short = UNIDADES.get(ln['unidad_venta'], {}).get('short', u_short)
 
         if ln['vender_por'] == 'conjunto':
-            qty_txt = f'{format_num(ln["cantidad"])} {meta["label"].lower()}(s)'
+            qty_txt = f'{format_num(ln["cantidad"])} {plural(meta["label"].lower(), ln["cantidad"])}'
         elif ln['vender_por'] == 'unidad':
             qty_txt = f'{format_num(ln["cantidad"])} u'
         else:
@@ -1993,7 +1993,7 @@ class ConjuntoDialog(QDialog):
         # cerrados o no hay abierto, mostrar lo que aplique nomás.
         partes = []
         if self.unidades > 0:
-            partes.append(f'{format_num(self.unidades)} {meta["label"].lower()}(s)')
+            partes.append(f'{format_num(self.unidades)} {plural(meta["label"].lower(), self.unidades)}')
         if restante_view > 0:
             partes.append(f'+ {format_num(restante_view)}{u_short} abierto')
         self._stock_detail_lbl.setText(' '.join(partes) if partes else 'sin stock')
@@ -2075,7 +2075,7 @@ class ConjuntoDialog(QDialog):
         if self._tiene_subtotal_pendiente():
             resp = QMessageBox.question(
                 self, 'Subtotal cargado',
-                f'Tenés {len(self.lineas)} ítem(s) cargados en el subtotal.\n'
+                f'Tenés {len(self.lineas)} {plural("ítem", len(self.lineas))} en el subtotal.\n'
                 '¿Seguro que querés cancelar y descartarlos?',
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No
             )
@@ -2087,7 +2087,7 @@ class ConjuntoDialog(QDialog):
         if self._tiene_subtotal_pendiente():
             resp = QMessageBox.question(
                 self, 'Subtotal cargado',
-                f'Tenés {len(self.lineas)} ítem(s) cargados en el subtotal.\n'
+                f'Tenés {len(self.lineas)} {plural("ítem", len(self.lineas))} en el subtotal.\n'
                 '¿Seguro que querés cerrar y descartarlos?',
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No
             )

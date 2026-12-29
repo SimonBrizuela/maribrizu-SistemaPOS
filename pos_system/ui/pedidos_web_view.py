@@ -28,6 +28,7 @@ from PyQt5.QtWidgets import (
 )
 
 from pos_system.database.db_manager import DatabaseManager
+from pos_system.utils.formato import plural
 from pos_system.models import cobros_pedido
 from pos_system.models import pedido_tienda as reglas
 from pos_system.models.sale import Sale, VentaDePedidoRepetida
@@ -623,7 +624,7 @@ class PedidosWebView(QWidget):
         partes = [f"{hacer} a hacer", f"{r['cobrar']} a cobrar"]
         if self._nube is not None:
             self.resumen_lbl.setText(' · '.join(partes))
-        tooltip = (f"{r['nuevos']} nuevo(s) sin ver\n{r['cobrar']} entregado(s) sin cobrar"
+        tooltip = (f"{r['nuevos']} {plural('nuevo', r['nuevos'])} sin ver\n{r['cobrar']} {plural('entregado', r['cobrar'])} sin cobrar"
                    if (r['nuevos'] or r['cobrar']) else '')
         self.titulo_cambio.emit(reglas.titulo_pestana(lista), tooltip)
 

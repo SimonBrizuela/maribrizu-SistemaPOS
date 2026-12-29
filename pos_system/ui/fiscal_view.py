@@ -17,6 +17,7 @@ from datetime import datetime, timezone, timedelta
 from pos_system.utils.firebase_sync import now_ar
 from pos_system.utils import historial_facturas as hf
 from pos_system.ui.hilos import arrancar_hilo
+from pos_system.ui.tablas import alinear_cabecera
 from pos_system.ui.theme import COLORS as _T
 
 logger = logging.getLogger(__name__)
@@ -128,7 +129,16 @@ class FiscalView(QWidget):
         # otros menús si hace falta), pero acá se concentra todo en lo que el
         # usuario realmente necesita: ver e historial + emitir Notas de Crédito.
         self.historial_tab = self._build_historial_tab()
-        layout.addWidget(self.historial_tab)
+        # En pantallas bajas la página se desplaza: antes el detalle de la
+        # factura se aplastaba hasta no poder leerse.
+        pagina = QScrollArea()
+        pagina.setWidgetResizable(True)
+        pagina.setFrameShape(QFrame.NoFrame)
+        pagina.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        pagina.setObjectName('paginaFiscal')
+        pagina.setStyleSheet('QScrollArea#paginaFiscal { background:transparent; border:none; }')
+        pagina.setWidget(self.historial_tab)
+        layout.addWidget(pagina)
         # Compat: algunos métodos referencian self.tabs / self._on_tab_changed
         # — los dejamos como atributos vacíos para no romper.
         self.tabs = None
@@ -637,8 +647,8 @@ class FiscalView(QWidget):
             f' border-radius:8px; }}'
         )
         fl = QHBoxLayout(filter_frame)
-        fl.setContentsMargins(12, 8, 12, 8)
-        fl.setSpacing(8)
+        fl.setContentsMargins(10, 8, 10, 8)
+        fl.setSpacing(6)
 
         input_qss = (
             f"QDateEdit, QComboBox, QLineEdit {{ border:1px solid {_T['border']}; border-radius:6px;"
@@ -657,7 +667,8 @@ class FiscalView(QWidget):
         fl.addWidget(_flabel('Emisor'))
         self.perfil_combo = QComboBox()
         self.perfil_combo.setMinimumHeight(34)
-        self.perfil_combo.setMinimumWidth(250)
+        self.perfil_combo.setMinimumWidth(140)
+        self.perfil_combo.setMaximumWidth(320)
         self.perfil_combo.setStyleSheet(input_qss)
         self.perfil_combo.setToolTip('Perfil ARCA que emitió la factura')
         self._cargar_perfiles_combo()
@@ -673,7 +684,7 @@ class FiscalView(QWidget):
             de.setCalendarPopup(True)
             de.setDisplayFormat('dd/MM/yyyy')
             de.setMinimumHeight(34)
-            de.setMinimumWidth(112)
+            de.setMinimumWidth(104)
             de.setStyleSheet(input_qss)
         self.f_desde.setDate(QDate(hoy.year(), hoy.month(), 1))
         self.f_hasta.setDate(hoy)
@@ -692,7 +703,7 @@ class FiscalView(QWidget):
         rango_qss = (
             f"QPushButton {{ background:{_T['surface_alt']}; color:{_T['text_muted']};"
             f" border:1px solid {_T['border']}; border-radius:6px;"
-            f" padding:4px 10px; font-size:11px; font-weight:700; min-height:32px; }}"
+            f" padding:4px 8px; font-size:11px; font-weight:700; min-height:32px; }}"
             f"QPushButton:hover {{ border-color:{_T['accent']}; color:{_T['accent']}; }}"
             f"QPushButton:checked {{ background:{_T['accent']}; color:white; border-color:{_T['accent']}; }}"
         )
@@ -711,7 +722,7 @@ class FiscalView(QWidget):
         self.f_buscar.setPlaceholderText('Buscar cliente, CUIT o número')
         self.f_buscar.setClearButtonEnabled(True)
         self.f_buscar.setMinimumHeight(34)
-        self.f_buscar.setMinimumWidth(210)
+        self.f_buscar.setMinimumWidth(110)
         self.f_buscar.setStyleSheet(input_qss)
         self.f_buscar.textChanged.connect(self._aplicar_filtro)
         fl.addWidget(self.f_buscar, 1)
@@ -787,6 +798,8 @@ class FiscalView(QWidget):
         self.h_table = QTableWidget()
         self.h_table.setColumnCount(len(self._COLUMNAS))
         self.h_table.setHorizontalHeaderLabels(self._COLUMNAS)
+        alinear_cabecera(self.h_table, derecha=(7,))
+        self.h_table.setMinimumHeight(150)
         self.h_table.verticalHeader().setVisible(False)
         self.h_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.h_table.setSelectionBehavior(QTableWidget.SelectRows)
@@ -954,6 +967,8 @@ class FiscalView(QWidget):
         self.items_table = QTableWidget()
         self.items_table.setColumnCount(4)
         self.items_table.setHorizontalHeaderLabels(['Producto', 'Cant.', 'Precio', 'Importe'])
+        alinear_cabecera(self.items_table, derecha=(1, 2, 3))
+        self.items_table.setMinimumHeight(110)
         self.items_table.verticalHeader().setVisible(False)
         self.items_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.items_table.setSelectionMode(QTableWidget.NoSelection)
@@ -1411,7 +1426,7 @@ class FiscalView(QWidget):
         layout.addWidget(group)
 
         info2 = QLabel(
-            'Para obtener CAE automatico:\n'
+            'Para obtener CAE automático:\n'
             '1. Obtené tu certificado digital en AFIP (Mis Aplicaciones Web → Administración de Certificados)\n'
             '2. Generá tu clave privada: openssl genrsa -out clave.key 2048\n'
             '3. Generá el CSR: openssl req -new -key clave.key -out solicitud.csr\n'

@@ -496,7 +496,7 @@ class DescuentoDialog(QDialog):
         T = self._T
         return (
             f"QLineEdit {{ background:{T['surface']}; border:1.5px solid {T['border']};"
-            f" border-radius:8px; padding:0 12px; color:{T['text']}; }}"
+            f" border-radius:8px; padding:0 12px; color:{T['text']}; min-height:30px; }}"
             f"QLineEdit:focus {{ border-color:{T['accent']}; }}"
         )
 

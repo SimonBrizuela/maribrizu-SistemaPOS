@@ -23,7 +23,7 @@ from pos_system.models.sale import Sale
 from pos_system.models.cash_register import CashRegister
 from pos_system.models.promotion import Promotion
 from pos_system.ui.tablas import alinear_cabecera
-from pos_system.utils.formato import fecha_ar, leer_plata, numero_ar, plata
+from pos_system.utils.formato import fecha_ar, leer_plata, numero_ar, plata, plural
 from pos_system.utils.promos import (
     promo_match_key as _promo_match_key_pura,
     promo_min_override as _promo_min_override_pura,
@@ -176,6 +176,7 @@ def stock_resumen(p, db=None, targets_index=None):
     if int(p.get('es_conjunto') or 0) == 1:
         um = str(p.get('conjunto_unidad_medida') or '').strip()
         total = float(p.get('conjunto_total') or 0)
+        uno = {'unidades': 'unidad', 'metros': 'metro'}
         contenido = float(p.get('conjunto_contenido') or 0)
         filas = []
         for c in _conj_parse_colores(p.get('conjunto_colores')):
@@ -186,12 +187,12 @@ def stock_resumen(p, db=None, targets_index=None):
             total_color = total_variedad(c, contenido)
             filas.append({
                 'label':  nombre,
-                'valor':  f'{_fmt_qty(total_color)} {um}'.strip(),
+                'valor':  f'{_fmt_qty(total_color)} {uno.get(um, um) if total_color == 1 else um}'.strip(),
                 'accion': {'tipo': 'conjunto', 'color': crudo, 'label': nombre},
             })
         return {
             'disponible': max(0.0, total),
-            'chip':       (f'{_fmt_qty(total)} {um}'.strip() if total > 0 else 'sin stock'),
+            'chip':       (f'{_fmt_qty(total)} {uno.get(um, um) if total == 1 else um}'.strip() if total > 0 else 'sin stock'),
             'titulo':     'Variedades',
             'filas':      filas,
         }
@@ -1276,7 +1277,7 @@ class SalesView(QWidget):
                 f" border:1px dashed {_T['accent']}; border-radius:6px; padding:0 14px; font-weight:700; }}"
                 f"QPushButton:hover {{ background:{_T['accent_soft']}; }}"
             )
-            varios2_btn.setToolTip('Item solo para facturar a AFIP')
+            varios2_btn.setToolTip('Ítem solo para facturar a AFIP')
             varios2_btn.clicked.connect(self._add_varios_2_item)
             h_top.addWidget(varios2_btn)
 
@@ -1319,7 +1320,7 @@ class SalesView(QWidget):
         self._venta_origen_lbl.setVisible(False)
         cart_hdr_l.addWidget(self._venta_origen_lbl)
         cart_hdr_l.addStretch(1)
-        self.items_count_lbl = QLabel('0 items')
+        self.items_count_lbl = QLabel('0 ítems')
         self.items_count_lbl.setStyleSheet(
             f"color:{_T['text_muted']}; font-size:11px;"
             f" font-family:'JetBrains Mono', Consolas, monospace; background:transparent; border:none;"
@@ -2071,7 +2072,7 @@ class SalesView(QWidget):
         # de algún conjunto ya no alcanza. (La venta igual recalcula todo contra
         # la base al cobrar.)
         stock_warnings = [
-            (pr['nombre'] or 'Item', pr['texto'])
+            (pr['nombre'] or 'Ítem', pr['texto'])
             for pr in self._recalcular_conjuntos_del_carrito(items)
         ]
 
@@ -2491,7 +2492,7 @@ class SalesView(QWidget):
                 texto += f' Se cobra a nombre de {cajero}.'
         self._mostrar_aviso(texto, 'ok')
 
-        problemas = [(p['nombre'] or 'Item', p['texto']) for p in self._recalcular_conjuntos_del_carrito()
+        problemas = [(p['nombre'] or 'Ítem', p['texto']) for p in self._recalcular_conjuntos_del_carrito()
                      if p['motivo'] == 'sin_stock']
         if problemas:
             notas.append('El stock de estos productos por fracción ya no alcanza: '
@@ -2814,8 +2815,8 @@ class SalesView(QWidget):
             return
         if any(it.get('is_varios_2') for it in self.cart):
             QMessageBox.warning(
-                self, 'Items Varios 2',
-                'Los items "Varios 2" son sólo para facturar a AFIP.\n'
+                self, 'Ítems Varios 2',
+                'Los ítems "Varios 2" son sólo para facturar a AFIP.\n'
                 'No se pueden cargar a una cuenta de fiado.'
             )
             return
@@ -2844,7 +2845,7 @@ class SalesView(QWidget):
         total = sum(float(it.get('subtotal') or 0) for it in self.cart)
         resp = QMessageBox.question(
             self, 'Cargar al fiado',
-            f"¿Anotar {len(self.cart)} producto(s) por ${fmt_money(total)} "
+            f"¿Anotar {len(self.cart)} {plural('producto', len(self.cart))} por ${fmt_money(total)} "
             f"a nombre de {cliente.get('nombre')}?\n\n"
             f"Se descuenta el stock (la mercadería se la lleva ahora), pero no "
             f"entra plata a la caja: eso pasa cuando venga a pagar.",
@@ -3347,7 +3348,7 @@ class SalesView(QWidget):
         lineas = dlg.result_data.get('lineas') or []
         if lineas:
             self._add_mp_lineas_to_cart(lineas)
-            self.sync_indicator.setText(f'Agregadas {len(lineas)} línea(s) al ticket')
+            self.sync_indicator.setText(f'{len(lineas)} {plural("línea", len(lineas))} al ticket')
             self.sync_indicator.setVisible(True)
             QTimer.singleShot(2000, lambda: self.sync_indicator.setVisible(False))
 
@@ -3395,7 +3396,7 @@ class SalesView(QWidget):
         if any(it.get('is_varios_2') for it in self.cart):
             QMessageBox.warning(
                 self, 'Carrito en modo Varios 2',
-                'El carrito tiene items "Varios 2" (solo factura AFIP).\n'
+                'El carrito tiene ítems "Varios 2" (solo factura AFIP).\n'
                 'No se pueden mezclar con productos normales.\n\n'
                 'Cobrá los Varios 2 primero o limpiá el carrito.'
             )
@@ -4612,7 +4613,7 @@ class SalesView(QWidget):
         if any(it.get('is_varios_2') for it in self.cart):
             QMessageBox.warning(
                 self, 'Carrito en modo Varios 2',
-                'El carrito tiene items "Varios 2" (solo factura AFIP).\n'
+                'El carrito tiene ítems "Varios 2" (solo factura AFIP).\n'
                 'No se pueden mezclar con productos normales.\n\n'
                 'Cobrá los Varios 2 primero o limpiá el carrito.'
             )
@@ -4864,7 +4865,7 @@ class SalesView(QWidget):
         # Actualizar contador de items
         total_items = sum(float(item['quantity']) for item in self.cart)
         items_str = _fmt_qty(total_items)
-        self.items_count_lbl.setText(f'{items_str} item{"s" if total_items != 1 else ""}')
+        self.items_count_lbl.setText(f'{items_str} {plural("ítem", total_items)}')
 
         for row, item in enumerate(self.cart):
             has_discount = item.get('discount_amount', 0) > 0
@@ -5650,7 +5651,7 @@ class SalesView(QWidget):
         total = round(sum(item['subtotal'] for item in self.cart) - desc_manual, 2)
         total_items = sum(float(item['quantity']) for item in self.cart)
         items_str = _fmt_qty(total_items)
-        self.items_count_lbl.setText(f'{items_str} item{"s" if total_items != 1 else ""}')
+        self.items_count_lbl.setText(f'{items_str} {plural("ítem", total_items)}')
         total_str = plata(total)
         font_size = 24 if len(total_str) <= 10 else (20 if len(total_str) <= 13 else 17)
         # "Ahorro" suma solo descuentos por promo real. Precios editados a
@@ -6127,7 +6128,7 @@ class SalesView(QWidget):
         if self.cart:
             reply = QMessageBox.question(
                 self, 'Confirmar',
-                'Desea limpiar el carrito?',
+                '¿Querés limpiar el carrito?',
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No
             )
             if reply == QMessageBox.Yes:
@@ -6153,7 +6154,7 @@ class SalesView(QWidget):
                 self._soltar_cobro_vivo()
             return
         if not self.cart:
-            QMessageBox.warning(self, 'Carrito vacio', 'Agregue productos al carrito antes de facturar')
+            QMessageBox.warning(self, 'Carrito vacío', 'Agregá productos al carrito antes de cobrar')
             return
 
         # Modo Varios 2: todos los items son is_varios_2 → flujo exclusivo factura AFIP
@@ -6169,7 +6170,7 @@ class SalesView(QWidget):
         current_register = self.cash_register_model.get_current()
         if not current_register:
             QMessageBox.warning(self, 'Caja cerrada',
-                                'Debe abrir la caja antes de realizar ventas.\n\nVaya a la seccion de Caja.')
+                                'Hay que abrir la caja antes de vender.\n\nAndá a la pestaña Caja (F7).')
             return
 
         # Conjuntos: lo que no se puede descontar no se cobra, y si el stock ya
@@ -6370,7 +6371,7 @@ class SalesView(QWidget):
                     if accepted and fac_dlg.pdf_path:
                         resp = QMessageBox.question(
                             self, 'Imprimir',
-                            'Desea abrir/imprimir la factura?',
+                            '¿Abrir la factura para imprimirla?',
                             QMessageBox.Yes | QMessageBox.No,
                             QMessageBox.Yes
                         )
@@ -6380,7 +6381,7 @@ class SalesView(QWidget):
                     # Venta sin AFIP: ofrecer ticket de compra no fiscal
                     resp = QMessageBox.question(
                         self, 'Ticket de compra',
-                        'Generar ticket de compra?',
+                        '¿Generar ticket de compra?',
                         QMessageBox.Yes | QMessageBox.No,
                         QMessageBox.No
                     )
@@ -6505,8 +6506,8 @@ class SalesView(QWidget):
         if any(it.get('is_varios_2') for it in self.cart):
             QMessageBox.warning(
                 self, 'Carrito en modo Varios 2',
-                'El carrito tiene items "Varios 2" (solo factura AFIP).\n'
-                'No se pueden mezclar con items normales.'
+                'El carrito tiene ítems "Varios 2" (solo factura AFIP).\n'
+                'No se pueden mezclar con ítems normales.'
             )
             return
         dlg = VariosItemDialog(self)
@@ -6548,15 +6549,15 @@ class SalesView(QWidget):
 
     # ── Item "Varios 2" (SOLO factura AFIP, no afecta caja/ventas/historial) ──
     def _add_varios_2_item(self):
-        # No mezclar con items normales: si hay algo que no es varios_2, avisar.
+        # No mezclar con ítems normales: si hay algo que no es varios_2, avisar.
         has_normal = any(not it.get('is_varios_2') for it in self.cart)
         if has_normal:
             QMessageBox.warning(
                 self, 'Varios 2 exclusivo',
-                'El carrito tiene items normales.\n\n'
+                'El carrito tiene ítems normales.\n\n'
                 '"Varios 2" emite factura AFIP directa y no registra venta,\n'
-                'por eso no se puede mezclar con items que sí se venden.\n\n'
-                'Cobrá primero los items actuales o limpiá el carrito.'
+                'por eso no se puede mezclar con ítems que sí se venden.\n\n'
+                'Cobrá primero los ítems actuales o limpiá el carrito.'
             )
             return
 
@@ -6880,6 +6881,15 @@ class SpotlightDialog(QDialog):
         self.list.verticalScrollBar().valueChanged.connect(self._close_stock_popover)
         outer.addWidget(self.list, 1)
 
+        # Sin resultados la lista quedaba en blanco y parecía colgada.
+        self._sin_resultados = QLabel('', self.list)
+        self._sin_resultados.setAlignment(Qt.AlignCenter)
+        self._sin_resultados.setWordWrap(True)
+        self._sin_resultados.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self._sin_resultados.setStyleSheet(
+            f"color:{_C['text_muted']}; font-size:13px; background:transparent; border:none;")
+        self._sin_resultados.hide()
+
         # ── Footer con atajos ──
         ft = QFrame()
         ft.setStyleSheet(
@@ -6896,11 +6906,11 @@ class SpotlightDialog(QDialog):
                 f" font-family:'JetBrains Mono', Consolas, monospace; font-size:10px;"
             )
             lbl = QLabel(label)
-            lbl.setStyleSheet(f"color:{_C['text_muted']}; font-size:11px; background:transparent;")
+            lbl.setStyleSheet(f"color:{_C['text_muted']}; font-size:11px; background:transparent; border:none;")
             ft_l.addWidget(chip); ft_l.addWidget(lbl)
         ft_l.addStretch(1)
         pista = QLabel('mouse sobre el stock → detalle')
-        pista.setStyleSheet(f"color:{_C['text_muted']}; font-size:10px; background:transparent;")
+        pista.setStyleSheet(f"color:{_C['text_muted']}; font-size:10px; background:transparent; border:none;")
         ft_l.addWidget(pista)
         outer.addWidget(ft)
 
@@ -7119,6 +7129,14 @@ class SpotlightDialog(QDialog):
                     painter.restore()
             self.list.setItemDelegate(_Delegate(self.list))
             self._delegate_set = True
+        buscado = self.search_input.text().strip()
+        if buscado and not self._results:
+            self._sin_resultados.setText(
+                f'No hay productos con "{buscado}".\nProbá con menos letras o con el código.')
+            self._sin_resultados.setGeometry(20, 30, max(200, self.list.width() - 40), 60)
+            self._sin_resultados.show()
+        else:
+            self._sin_resultados.hide()
         if self._results:
             self.list.setCurrentRow(0)
 
@@ -7697,7 +7715,7 @@ class PromosQuickDialog(QDialog):
         except Exception:
             pass
         if not first_label:
-            return f"{total} ítem(s)"
+            return f"{total} {plural('ítem', total)}"
         extra = total - 1
         more = f" + {extra} más" if extra > 0 else ''
         return f"{first_label}{more}"
@@ -8811,7 +8829,7 @@ class VariosItemDialog(QDialog):
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(10)
 
-        title = QLabel('Item genérico')
+        title = QLabel('Ítem genérico')
         title.setObjectName('tituloSeccion')
         layout.addWidget(title)
 

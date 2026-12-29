@@ -120,6 +120,7 @@ class PriceInput(QFrame):
 
         # Seleccionar todo al hacer foco (más cómodo para reemplazar)
         self._edit.focusInEvent = self._on_focus_in
+        self._edit.focusOutEvent = self._on_focus_out
         self._edit.textChanged.connect(self._on_text_changed)
 
         layout.addWidget(self._edit)
@@ -128,7 +129,27 @@ class PriceInput(QFrame):
     def _on_focus_in(self, event):
         from PyQt5.QtWidgets import QLineEdit
         QLineEdit.focusInEvent(self._edit, event)
+        self._mostrar(miles=False)
         self._edit.selectAll()
+
+    def _on_focus_out(self, event):
+        from PyQt5.QtWidgets import QLineEdit
+        QLineEdit.focusOutEvent(self._edit, event)
+        self._mostrar(miles=True)
+
+    def _mostrar(self, miles):
+        """Con puntos de miles para leerlo, sin puntos mientras se escribe:
+        borrar una cifra de "1.500" dejaría "1.50"."""
+        val = self.value()
+        if not val:
+            return
+        texto = numero_ar(val)
+        if not miles:
+            texto = texto.replace('.', '')
+        if texto != self._edit.text():
+            avisaba = self._edit.blockSignals(True)
+            self._edit.setText(texto)
+            self._edit.blockSignals(avisaba)
 
     def _on_text_changed(self, text):
         try:
@@ -158,8 +179,9 @@ class PriceInput(QFrame):
         if val is None or val == 0 or val == 0.0:
             self._edit.clear()
         else:
-            # Sin puntos de miles: borrar una cifra de "1.500" dejaría "1.50".
             self._edit.setText(numero_ar(val).replace('.', ''))
+            if not self._edit.hasFocus():
+                self._mostrar(miles=True)
 
     def clear_value(self):
         self._edit.clear()

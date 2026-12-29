@@ -636,7 +636,7 @@ class ProductsView(QWidget):
     def edit_product(self):
         selected_row = self.products_table.currentRow()
         if selected_row < 0:
-            QMessageBox.warning(self, 'Advertencia', 'Por favor seleccione un producto')
+            QMessageBox.warning(self, 'Advertencia', 'Elegí un producto de la lista')
             return
             
         product_id = int(self.products_table.item(selected_row, 1).text())  # Columna 1 ahora es ID
@@ -652,7 +652,7 @@ class ProductsView(QWidget):
     def delete_product(self):
         selected_row = self.products_table.currentRow()
         if selected_row < 0:
-            QMessageBox.warning(self, 'Advertencia', 'Por favor seleccione un producto')
+            QMessageBox.warning(self, 'Advertencia', 'Elegí un producto de la lista')
             return
 
         product_id = int(self.products_table.item(selected_row, 1).text())
@@ -660,7 +660,7 @@ class ProductsView(QWidget):
 
         reply = QMessageBox.question(
             self, 'Confirmar Eliminación',
-            f'¿Está seguro que desea eliminar el producto "{product_name}"?',
+            f'¿Seguro que querés eliminar el producto "{product_name}"?',
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No
         )
 
@@ -689,7 +689,7 @@ class ProductsView(QWidget):
         """Ajuste manual de stock del producto seleccionado"""
         selected_row = self.products_table.currentRow()
         if selected_row < 0:
-            QMessageBox.warning(self, 'Advertencia', 'Por favor seleccione un producto')
+            QMessageBox.warning(self, 'Advertencia', 'Elegí un producto de la lista')
             return
 
         product_id = int(self.products_table.item(selected_row, 1).text())
@@ -1009,7 +1009,9 @@ class ProductDialog(QDialog):
         self.discount_value_spin.setMaximum(100)
         self.discount_value_spin.setDecimals(2)
         self.discount_value_spin.setVisible(False)
-        layout.addRow('Valor de descuento:', self.discount_value_spin)
+        self._lbl_valor_descuento = QLabel('Valor de descuento:')
+        self._lbl_valor_descuento.setVisible(False)
+        layout.addRow(self._lbl_valor_descuento, self.discount_value_spin)
 
         self.discount_preview = QLabel('')
         self.discount_preview.setStyleSheet('color:#a01616; font-weight:bold; font-size:11px;')
@@ -1068,6 +1070,7 @@ class ProductDialog(QDialog):
         dtype = self.discount_type_combo.currentData()
         has_disc = bool(dtype)
         self.discount_value_spin.setVisible(has_disc)
+        self._lbl_valor_descuento.setVisible(has_disc)
         self.discount_preview.setVisible(has_disc)
         if dtype == 'percentage':
             self.discount_value_spin.setSuffix(' %')

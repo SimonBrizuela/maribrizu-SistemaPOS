@@ -265,7 +265,7 @@ class SalesHistoryView(QWidget):
         _sh.setSectionResizeMode(1, QHeaderView.Stretch)
         for _c in (2, 3, 4, 5, 6):
             _sh.setSectionResizeMode(_c, QHeaderView.Fixed)
-        self.sales_table.setColumnWidth(0, 58)
+        self.sales_table.setColumnWidth(0, 76)
         self.sales_table.setColumnWidth(2, 130)
         self.sales_table.setColumnWidth(3, 120)
         self.sales_table.setColumnWidth(4, 110)
@@ -336,7 +336,7 @@ class SalesHistoryView(QWidget):
         self.facturar_btn.setToolTip(
             'Emite una Factura Electrónica AFIP sobre esta venta histórica.\n'
             'Te pide elegir el perfil ARCA y el cliente — no tenés que volver\n'
-            'a cargar los items.'
+            'a cargar los ítems.'
         )
         self.facturar_btn.clicked.connect(self._facturar_current_sale)
         detail_header.addWidget(self.facturar_btn)
@@ -351,6 +351,7 @@ class SalesHistoryView(QWidget):
         self.detail_table.setAlternatingRowColors(True)
         self.detail_table.setShowGrid(False)
         self.detail_table.verticalHeader().setVisible(False)
+        self.detail_table.verticalHeader().setDefaultSectionSize(30)
         self.detail_table.setStyleSheet(self._table_qss())
         _dh = self.detail_table.horizontalHeader()
         _dh.setHighlightSections(False)
@@ -365,9 +366,9 @@ class SalesHistoryView(QWidget):
         detail_layout.addWidget(self.detail_table)
 
         splitter.addWidget(detail_widget)
-        splitter.setStretchFactor(0, 3)
-        splitter.setStretchFactor(1, 2)
-        splitter.setSizes([520, 240])
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([420, 340])
         layout.addWidget(splitter, 1)
 
         # ── Resumen de totales (banner limpio, sin franja lateral) ──
@@ -788,8 +789,8 @@ class SalesHistoryView(QWidget):
             QMessageBox.warning(self, 'Venta', 'No se encontró la venta seleccionada.')
             return
         if not sale.get('items'):
-            QMessageBox.warning(self, 'Sin items',
-                'La venta no tiene items registrados — no se puede facturar.')
+            QMessageBox.warning(self, 'Sin ítems',
+                'La venta no tiene ítems registrados — no se puede facturar.')
             return
 
         # Paso 1: pedir perfil + cliente
@@ -915,7 +916,7 @@ class EditSaleDialog(QDialog):
         layout.addLayout(pay_row)
 
         # ── Items ──
-        layout.addWidget(self._section_label(f'ITEMS ({len(self.items)})'))
+        layout.addWidget(self._section_label(f'ÍTEMS ({len(self.items)})'))
 
         self.table = QTableWidget()
         self.table.setColumnCount(5)
@@ -1128,7 +1129,7 @@ class _PreFacturaDialog(QDialog):
         title.setStyleSheet('color: #c1521f;')
         layout.addWidget(title)
 
-        sub = QLabel('Elegí el perfil ARCA emisor y el cliente. Los items y el total '
+        sub = QLabel('Elegí el perfil ARCA emisor y el cliente. Los ítems y el total '
                      'se traen automáticamente de la venta seleccionada.')
         sub.setFont(QFont('Segoe UI', 9))
         sub.setStyleSheet('color: #6f6a5d;')

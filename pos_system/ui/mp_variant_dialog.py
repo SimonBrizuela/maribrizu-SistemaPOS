@@ -19,6 +19,7 @@ de POS — botones grandes (≥48px), feedback visual claro, atajos de teclado.
 import logging
 from typing import Dict, List, Optional
 
+from pos_system.utils.formato import plata, plural
 from PyQt5.QtCore import Qt, pyqtSignal, QSize
 from PyQt5.QtGui import QFont, QFontDatabase, QKeyEvent, QColor, QPainter, QPen
 from PyQt5.QtWidgets import (
@@ -99,6 +100,15 @@ def _scale() -> float:
     return _SCALE_CACHE
 
 
+def _compacto() -> bool:
+    """Pantallas bajas (1366x768 y menores): la columna de la derecha se arma
+    con cantidad y total en un renglón, para que el teclado entre entero."""
+    try:
+        return QApplication.primaryScreen().availableGeometry().height() < 850
+    except Exception:
+        return False
+
+
 def _sp(pt: int) -> int:
     """Escala un tamaño de fuente (puntos)."""
     return max(8, int(round(pt * _scale())))
@@ -111,11 +121,9 @@ def _sx(px: int) -> int:
 
 def _fmt_money(v) -> str:
     try:
-        v = float(v or 0)
-    except Exception:
-        v = 0
-    s = f'{v:,.2f}'.replace(',', '_').replace('.', ',').replace('_', '.')
-    return f'$ {s}'
+        return plata(float(v or 0))
+    except (TypeError, ValueError):
+        return plata(0)
 
 
 def _fmt_qty(q) -> str:
@@ -339,7 +347,7 @@ class _VariantCard(QFrame):
             tipo = p.get('tipo') or ''
             stock = float(p.get('stock') or 0)
             sueltos = float(p.get('stock_sueltos') or 0)
-            txt = f"{_fmt_qty(stock)} {tipo}"
+            txt = f"{_fmt_qty(stock)} {plural(tipo, stock)}"
             if sueltos > 0:
                 um = p.get('unidad_medida') or ''
                 txt += f" + {_fmt_qty(sueltos)}{um} sueltos"
@@ -519,12 +527,13 @@ class _Keypad(QWidget):
         grid = QGridLayout(self)
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setHorizontalSpacing(_sx(8))
-        grid.setVerticalSpacing(_sx(8))
+        grid.setVerticalSpacing(_sx(6 if _compacto() else 8))
         for c in range(3):
             grid.setColumnStretch(c, 1)
         for r in range(4):
             grid.setRowStretch(r, 1)
 
+        alto = _sx(38 if _compacto() else 54)
         teclas = [
             ('7', 0, 0), ('8', 0, 1), ('9', 0, 2),
             ('4', 1, 0), ('5', 1, 1), ('6', 1, 2),
@@ -533,20 +542,24 @@ class _Keypad(QWidget):
         ]
         for txt, r, c in teclas:
             b = QPushButton(txt)
-            b.setMinimumSize(_sx(70), _sx(58))
             b.setCursor(Qt.PointingHandCursor)
             b.setFocusPolicy(Qt.NoFocus)
             b.setStyleSheet(
                 f'QPushButton {{ background: {CARD_BG}; color: {TEXT_DARK}; '
                 f'  border: 1.5px solid {BORDER}; border-radius: {_sx(10)}px; '
                 f'  font-family: "{_mono()}", monospace; '
-                f'  font-size: {_sx(22)}px; font-weight: 700; }}'
+                f'  font-size: {_sx(22)}px; font-weight: 700; '
+                # El alto va acá: la hoja de estilos le gana a setMinimumSize y las
+                # teclas se encimaban en pantallas de notebook.
+                f'  padding: 0; min-width: {_sx(60)}px; min-height: {alto}px; }}'
                 f'QPushButton:hover {{ border-color: {ACCENT}; background: {ACCENT_SOFT}; }}'
                 f'QPushButton:pressed {{ background: {ACCENT_HOVER}; color: white; }}'
             )
             tecla = txt
             b.clicked.connect(lambda _=False, k=tecla: self.pressed.emit(k))
             grid.addWidget(b, r, c)
+        # Borde incluido: sin esto la última fila quedaba cortada abajo.
+        self.setMinimumHeight(4 * (alto + 4) + 3 * grid.verticalSpacing())
 
 
 def _ui_family():
@@ -720,13 +733,16 @@ class MPVariantDialog(QDialog):
         # Wrapper con minWidth — sin esto la columna queda muy angosta y los
         # nombres del carrito ("1 × hilo fino 20m pack") se rompen en 3 líneas.
         col_right = QVBoxLayout()
-        col_right.setSpacing(_sx(10))
+        col_right.setContentsMargins(0, 0, 0, 0)
+        col_right.setSpacing(_sx(7 if _compacto() else 10))
         col_right.addWidget(self._build_qty_box())
         col_right.addWidget(self._build_keypad_box())
         col_right.addWidget(self._build_cart_box(), 1)
         col_right.addWidget(self._build_total_box())
         col_right.addWidget(self._build_actions())
         right_wrap = QWidget()
+        right_wrap.setObjectName('columnaCantidad')
+        right_wrap.setStyleSheet('QWidget#columnaCantidad { background: transparent; }')
         right_wrap.setLayout(col_right)
         # Min más chico → en dialogos angostos las variantes/presentaciones
         # quedan con más aire y no se cortan los nombres.
@@ -739,7 +755,7 @@ class MPVariantDialog(QDialog):
         wrap = QFrame()
         wrap.setStyleSheet(f'QFrame {{ background: {HEADER_BG}; border-radius: {_sx(10)}px; }}')
         h = QHBoxLayout(wrap)
-        h.setContentsMargins(_sx(18), _sx(14), _sx(18), _sx(14))
+        h.setContentsMargins(_sx(18), _sx(8 if _compacto() else 14), _sx(18), _sx(8 if _compacto() else 14))
         h.setSpacing(_sx(10))
 
         title = QLabel(self.producto.get('nombre') or 'Producto')
@@ -761,7 +777,7 @@ class MPVariantDialog(QDialog):
 
         h.addStretch(1)
 
-        cont = QLabel(f'{len(self.hojas)} variante(s)')
+        cont = QLabel(f"{len(self.hojas)} {plural('variante', len(self.hojas))}")
         cont.setStyleSheet(f'color: {TEXT_DIM}; background: transparent; font-size: {_sx(13)}px;')
         h.addWidget(cont)
         return wrap
@@ -861,11 +877,11 @@ class MPVariantDialog(QDialog):
 
     def _build_qty_box(self) -> QWidget:
         wrap = QFrame()
-        wrap.setStyleSheet(f'QFrame {{ background: {CARD_BG}; border-radius: {_sx(10)}px; '
+        wrap.setStyleSheet(f'.QFrame {{ background: {CARD_BG}; border-radius: {_sx(10)}px; '
                             f'  border: 1px solid {BORDER}; }}')
-        v = QVBoxLayout(wrap)
-        v.setContentsMargins(_sx(16), _sx(12), _sx(16), _sx(12))
-        v.setSpacing(_sx(2))
+        v = QHBoxLayout(wrap) if _compacto() else QVBoxLayout(wrap)
+        v.setContentsMargins(_sx(16), _sx(4 if _compacto() else 12), _sx(16), _sx(4 if _compacto() else 12))
+        v.setSpacing(_sx(8 if _compacto() else 2))
 
         lbl = QLabel('3. CANTIDAD')
         lbl.setStyleSheet(
@@ -881,13 +897,13 @@ class MPVariantDialog(QDialog):
             f'font-size: {_sx(34)}px; font-weight: 700;'
         )
         self._qty_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        v.addWidget(self._qty_label)
+        v.addWidget(self._qty_label, 1)
 
         self._qty_unit_label = QLabel('un')
         self._qty_unit_label.setStyleSheet(
             f'color: {TEXT_DIM}; background: transparent; font-size: {_sx(15)}px;'
         )
-        self._qty_unit_label.setAlignment(Qt.AlignRight)
+        self._qty_unit_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         v.addWidget(self._qty_unit_label)
 
         return wrap
@@ -900,7 +916,7 @@ class MPVariantDialog(QDialog):
     def _build_cart_box(self) -> QWidget:
         """Carrito visible: lista de líneas que el cajero ya agregó al subtotal."""
         wrap = QFrame()
-        wrap.setStyleSheet(f'QFrame {{ background: {CARD_BG}; border-radius: {_sx(10)}px; '
+        wrap.setStyleSheet(f'.QFrame {{ background: {CARD_BG}; border-radius: {_sx(10)}px; '
                             f'  border: 1px solid {BORDER}; }}')
         v = QVBoxLayout(wrap)
         v.setContentsMargins(_sx(14), _sx(10), _sx(14), _sx(10))
@@ -915,7 +931,7 @@ class MPVariantDialog(QDialog):
             f'font-size: {_sx(13)}px; font-weight: 700;'
         )
         head.addWidget(title, 1)
-        self._cart_count = QLabel('0 items')
+        self._cart_count = QLabel('0 ítems')
         self._cart_count.setStyleSheet(f'color: {TEXT_DIM}; background: transparent; font-size: {_sx(12)}px;')
         head.addWidget(self._cart_count)
         v.addLayout(head)
@@ -924,7 +940,7 @@ class MPVariantDialog(QDialog):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setStyleSheet('QScrollArea { background: transparent; border: none; }')
-        scroll.setMinimumHeight(_sx(80))
+        scroll.setMinimumHeight(_sx(44 if _compacto() else 80))
 
         self._cart_inner = QWidget()
         self._cart_inner.setStyleSheet('background: transparent;')
@@ -950,8 +966,15 @@ class MPVariantDialog(QDialog):
         wrap = QFrame()
         wrap.setStyleSheet(f'QFrame {{ background: {TOTAL_BG}; border-radius: {_sx(12)}px; }}')
         v = QVBoxLayout(wrap)
-        v.setContentsMargins(_sx(20), _sx(16), _sx(20), _sx(18))
+        if _compacto():
+            v.setContentsMargins(_sx(16), _sx(4), _sx(16), _sx(6))
+        else:
+            v.setContentsMargins(_sx(20), _sx(16), _sx(20), _sx(18))
         v.setSpacing(_sx(2))
+        # En pantallas bajas el rótulo y el importe van en el mismo renglón.
+        fila = QHBoxLayout() if _compacto() else QVBoxLayout()
+        fila.setSpacing(_sx(2))
+        v.addLayout(fila)
 
         # IMPORTANTE: el QSS global `* { font-size: 12px }` (styles_graphite.qss)
         # PISA cualquier QFont().setPointSize(), por eso seteamos el tamaño
@@ -961,17 +984,17 @@ class MPVariantDialog(QDialog):
             f'color: #9ca3af; background: transparent; letter-spacing: 1.5px; '
             f'font-size: {_sx(16)}px; font-weight: 700;'
         )
-        v.addWidget(lbl)
+        fila.addWidget(lbl)
 
         self._total_label = QLabel('$ 0,00')
         self._total_label.setStyleSheet(
             f'color: #ffffff; background: transparent; '
             f'font-family: "{_mono()}", monospace; '
-            f'font-size: {_sx(38)}px; font-weight: 700;'
+            f'font-size: {_sx(34 if _compacto() else 38)}px; font-weight: 700;'
         )
         self._total_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self._total_label.setMinimumHeight(_sx(56))
-        v.addWidget(self._total_label)
+        self._total_label.setMinimumHeight(_sx(44 if _compacto() else 56))
+        fila.addWidget(self._total_label, 1)
 
         self._total_desc_label = QLabel('')
         self._total_desc_label.setStyleSheet(
@@ -979,19 +1002,22 @@ class MPVariantDialog(QDialog):
         )
         self._total_desc_label.setAlignment(Qt.AlignRight)
         self._total_desc_label.setWordWrap(True)
+        self._total_desc_label.setVisible(not _compacto())
         v.addWidget(self._total_desc_label)
 
         return wrap
 
     def _build_actions(self) -> QWidget:
         wrap = QWidget()
+        wrap.setObjectName('accionesVariante')
+        wrap.setStyleSheet('QWidget#accionesVariante { background: transparent; }')
         v = QVBoxLayout(wrap)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(_sx(6))
 
         # Fila 1: agregar línea actual al subtotal (no cierra el diálogo)
         self._btn_add = QPushButton('  + Agregar al subtotal')
-        self._btn_add.setMinimumHeight(_sx(50))
+        self._btn_add.setMinimumHeight(_sx(42 if _compacto() else 50))
         self._btn_add.setCursor(Qt.PointingHandCursor)
         self._btn_add.setFocusPolicy(Qt.NoFocus)
         self._btn_add.setEnabled(False)
@@ -1005,7 +1031,7 @@ class MPVariantDialog(QDialog):
         h.setSpacing(_sx(8))
 
         self._btn_cancel = QPushButton('Cancelar')
-        self._btn_cancel.setMinimumHeight(_sx(50))
+        self._btn_cancel.setMinimumHeight(_sx(42 if _compacto() else 50))
         self._btn_cancel.setCursor(Qt.PointingHandCursor)
         self._btn_cancel.setFocusPolicy(Qt.NoFocus)
         self._btn_cancel.setStyleSheet(
@@ -1018,7 +1044,7 @@ class MPVariantDialog(QDialog):
         h.addWidget(self._btn_cancel, 1)
 
         self._btn_ok = QPushButton('Confirmar venta')
-        self._btn_ok.setMinimumHeight(_sx(50))
+        self._btn_ok.setMinimumHeight(_sx(42 if _compacto() else 50))
         self._btn_ok.setCursor(Qt.PointingHandCursor)
         self._btn_ok.setFocusPolicy(Qt.NoFocus)
         self._btn_ok.setEnabled(False)
@@ -1199,10 +1225,11 @@ class MPVariantDialog(QDialog):
         # Leyenda contextual
         partes = []
         if self._lineas:
-            partes.append(f"{len(self._lineas)} línea(s) en subtotal · {_fmt_money(ya_acumulado)}")
+            partes.append(f"{len(self._lineas)} {plural('línea', len(self._lineas))} {'' if _compacto() else 'en subtotal '}· {_fmt_money(ya_acumulado)}")
         if actual_etiqueta and actual_subtotal > 0:
             partes.append(f"línea actual {actual_etiqueta} · ahorra {_fmt_money(actual_desc_monto)}")
         self._total_desc_label.setText(' · '.join(partes) if partes else '')
+        self._total_desc_label.setVisible(bool(partes) or not _compacto())
 
     def _compute_linea_actual(self) -> Optional[Dict]:
         """Construye el diccionario de la línea con la selección y cantidad actual."""
@@ -1281,16 +1308,16 @@ class MPVariantDialog(QDialog):
                 f'color: {TEXT_DIM}; font-size: {_sx(12)}px; font-style: italic; padding: {_sx(12)}px;'
             )
             self._cart_layout.addWidget(self._cart_empty_lbl)
-            self._cart_count.setText('0 items')
+            self._cart_count.setText('0 ítems')
             return
 
         for i, l in enumerate(self._lineas):
             self._cart_layout.addWidget(self._build_cart_row(i, l))
-        self._cart_count.setText(f"{len(self._lineas)} línea(s)")
+        self._cart_count.setText(f"{len(self._lineas)} {plural('línea', len(self._lineas))}")
 
     def _build_cart_row(self, idx: int, linea: Dict) -> QWidget:
         wrap = QFrame()
-        wrap.setStyleSheet(f'QFrame {{ background: #fafaf7; border: 1px solid {SOFT_BORDER}; '
+        wrap.setStyleSheet(f'.QFrame {{ background: #fafaf7; border: 1px solid {SOFT_BORDER}; '
                             f'  border-radius: {_sx(8)}px; }}')
         h = QHBoxLayout(wrap)
         h.setContentsMargins(_sx(10), _sx(8), _sx(8), _sx(8))
@@ -1334,11 +1361,11 @@ class MPVariantDialog(QDialog):
         rm.setFixedSize(_sx(38), _sx(38))
         rm.setCursor(Qt.PointingHandCursor)
         rm.setFocusPolicy(Qt.NoFocus)
-        rm.setFont(QFont(_ui_family(), _sp(20), QFont.Bold))
         rm.setToolTip('Quitar línea')
         rm.setStyleSheet(
             f'QPushButton {{ background: #fff0f0; color: {DANGER}; '
-            f'  border: 1.5px solid #fca5a5; border-radius: {_sx(8)}px; font-weight: bold; }}'
+            f'  border: 1.5px solid #fca5a5; border-radius: {_sx(8)}px; '
+            f'  font-size: {_sx(20)}px; font-weight: bold; padding: 0; min-height: 0; }}'
             f'QPushButton:hover {{ background: #fde2e2; border-color: {DANGER}; }}'
             f'QPushButton:pressed {{ background: #fbcaca; }}'
         )

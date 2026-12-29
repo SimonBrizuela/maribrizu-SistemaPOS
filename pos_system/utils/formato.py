@@ -49,3 +49,14 @@ def fecha_ar(texto, con_hora=True) -> str:
     except ValueError:
         return texto
     return dt.strftime('%d/%m/%Y %H:%M' if con_hora else '%d/%m/%Y')
+
+
+def plural(palabra: str, n) -> str:
+    """'unidad' → 'unidades', 'pack' → 'packs', salvo que sea uno solo."""
+    if not palabra or float(n or 0) == 1:
+        return palabra
+    if palabra[-1].lower() in 'aeiou':
+        return palabra + 's'
+    if palabra[-1].lower() in 'dlnr':
+        return palabra + 'es'
+    return palabra if palabra[-1].lower() == 's' else palabra + 's'

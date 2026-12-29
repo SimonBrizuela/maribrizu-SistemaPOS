@@ -25,6 +25,7 @@ from PyQt5.QtWidgets import (QAbstractItemView, QDialog, QFrame, QGridLayout,
                              QVBoxLayout)
 
 from pos_system.models import carrito_vivo as reglas
+from pos_system.ui.tablas import alinear_cabecera
 from pos_system.ui.theme import COLORS as _T
 from pos_system.utils.formato import numero_ar
 
@@ -245,6 +246,7 @@ class CarritoAjenoDialog(QDialog):
         t = self._tabla
         t.setColumnCount(4)
         t.setHorizontalHeaderLabels(['Producto', 'Cant.', 'P. Unit.', 'Subtotal'])
+        alinear_cabecera(t, derecha=(2, 3), centro=(1,))
         t.verticalHeader().setVisible(False)
         t.setEditTriggers(QTableWidget.NoEditTriggers)
         t.setSelectionMode(QAbstractItemView.NoSelection)

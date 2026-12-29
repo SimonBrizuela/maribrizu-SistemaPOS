@@ -571,6 +571,7 @@ class FiadosView(QWidget):
             f" font-family:'JetBrains Mono', Consolas, monospace;"
         )
         saldo_col.addWidget(monto)
+        saldo_col.addStretch(1)
         h.addLayout(saldo_col)
 
         botones = QVBoxLayout(); botones.setSpacing(6)

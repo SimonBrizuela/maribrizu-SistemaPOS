@@ -176,6 +176,7 @@ class ClientePerfilDialog(QDialog):
             QLineEdit {{
                 border: 1.5px solid {_BORDE}; border-radius: 8px;
                 padding: 0 12px; background: white; color: {_TEXTO};
+                min-height: 34px;
             }}
             QLineEdit:focus {{ border-color: {_ACENTO}; }}
         ''')
@@ -521,7 +522,7 @@ class ClientePerfilDialog(QDialog):
         except Exception as e:
             QMessageBox.warning(
                 self, 'No se pudo consultar',
-                f'Error consultando padron AFIP.\n\nDetalle: {e}'
+                f'Error consultando el padrón AFIP.\n\nDetalle: {e}'
             )
         finally:
             self._buscar_btn.setEnabled(True)

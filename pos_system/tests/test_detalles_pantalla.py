@@ -69,6 +69,23 @@ class TestCampoDePrecio:
         assert c._edit.text() == tipeado
         assert c.value() == pytest.approx(vale)
 
+    def test_muestra_los_miles_cuando_no_se_escribe(self, app):
+        """1148550 no se lee; pero mientras se corrige van sin puntos, porque
+        borrar una cifra de "1.500" dejaría "1.50"."""
+        from PyQt5.QtGui import QFocusEvent
+        from PyQt5.QtCore import QEvent
+        c = self.campo(1148550)
+        avisos = []
+        c.valueChanged.connect(avisos.append)
+        assert c._edit.text() == '1.148.550'
+        c._edit.focusInEvent(QFocusEvent(QEvent.FocusIn))
+        assert c._edit.text() == '1148550'
+        c._edit.setText('1500,5')
+        c._edit.focusOutEvent(QFocusEvent(QEvent.FocusOut))
+        assert c._edit.text() == '1.500,50'
+        assert c.value() == pytest.approx(1500.5)
+        assert avisos == [1500.5]
+
     def test_no_entran_letras_ni_signos(self, app):
         c = self.campo()
         QTest.keyClicks(c._edit, '-1a5$0')
@@ -76,6 +93,7 @@ class TestCampoDePrecio:
 
     def test_se_corrige_una_cifra_sin_borrar_todo(self, app):
         c = self.campo(3500)
+        c._mostrar(miles=False)  # lo que hace el campo al recibir el foco
         c._edit.setCursorPosition(1)
         QTest.keyClick(c._edit, Qt.Key_Delete)
         QTest.keyClicks(c._edit, '9')
@@ -296,3 +314,77 @@ def test_ningun_hilo_se_arranca_suelto():
     for f in ui.glob('*.py'):
         if 'arrancar_hilo(' in f.read_text(encoding='utf-8'):
             assert hasattr(importlib.import_module(f'pos_system.ui.{f.stem}'), 'arrancar_hilo'), f.name
+
+
+@pytest.mark.parametrize('palabra, n, sale', [
+    ('unidad', 1, 'unidad'), ('unidad', 45, 'unidades'), ('pack', 8, 'packs'),
+    ('caja', 2, 'cajas'), ('ítem', 0, 'ítems'), ('línea', 1, 'línea'), ('', 3, ''),
+])
+def test_plural(palabra, n, sale):
+    from pos_system.utils.formato import plural
+    assert plural(palabra, n) == sale
+
+
+@pytest.mark.parametrize('ancho, alto', [(1093, 582), (1366, 728), (1920, 1040)])
+def test_el_teclado_de_variantes_no_se_encima(app, monkeypatch, ancho, alto):
+    """En notebooks las teclas se montaban una sobre otra y el 0 quedaba cortado."""
+    from PyQt5.QtGui import QScreen
+    from pos_system.ui import mp_variant_dialog as mp
+    monkeypatch.setattr(QScreen, 'availableGeometry', lambda s: QRect(0, 0, ancho, alto))
+    monkeypatch.setattr(mp, '_SCALE_CACHE', None)
+    hoja = {'id': 'n1', 'nombre': 'Azul', 'precio_venta': 480, 'presentaciones': [
+        {'id': 'p1', 'tipo': 'unidad', 'label': 'Unidad', 'stock': 45, 'precio_venta': 480}]}
+    d = _guardar(mp.MPVariantDialog({'id': 'm1', 'nombre': 'Marcador'}, [hoja], []))
+    d.show()
+    for _ in range(3):
+        d._on_agregar_subtotal()
+        d._on_card_clicked(hoja)
+    app.processEvents()
+    assert d.width() <= ancho and d.height() <= alto
+    teclado = d.findChild(mp._Keypad)
+    teclas = {b.text(): b for b in teclado.findChildren(QPushButton)}
+    filas = [teclas[t].geometry() for t in ('7', '4', '1', '0')]
+    for arriba, abajo in zip(filas, filas[1:]):
+        assert arriba.bottom() < abajo.top()
+    assert filas[-1].bottom() <= teclado.height()
+    fin = d._btn_ok.mapTo(d, d._btn_ok.rect().bottomLeft()).y()
+    assert fin <= d.height()
+
+
+def test_el_buscador_avisa_cuando_no_hay_nada(app, db):
+    from pos_system.ui.sales_view import SpotlightDialog
+    Product(db).create({'name': 'CUADERNO RAYADO', 'price': 500.0, 'stock': 4})
+    d = _guardar(SpotlightDialog(None, db=db, initial_text='zzzz'))
+    d.show()
+    d._do_search()
+    assert not d._sin_resultados.isHidden() and 'zzzz' in d._sin_resultados.text()
+    d.search_input.setText('cuaderno')
+    d._do_search()
+    assert d._results and d._sin_resultados.isHidden()
+
+
+def test_un_precio_cargado_se_corrige_con_el_teclado_de_verdad(app):
+    """Con foco real: entra, se corrige la última cifra y sale."""
+    from PyQt5.QtWidgets import QLineEdit, QVBoxLayout, QWidget
+    from pos_system.ui.components import PriceInput
+    w = _guardar(QWidget())
+    v = QVBoxLayout(w)
+    c, otro = PriceInput(), QLineEdit()
+    v.addWidget(otro)
+    v.addWidget(c)
+    c.setValue(3500)
+    w.show()
+    app.setActiveWindow(w)
+    otro.setFocus()
+    app.processEvents()
+    assert c._edit.text() == '3.500'
+    c._edit.setFocus()
+    app.processEvents()
+    assert c._edit.text() == '3500'
+    QTest.keyClick(c._edit, Qt.Key_End)
+    QTest.keyClick(c._edit, Qt.Key_Backspace)
+    assert c.value() == 350
+    QTest.keyClicks(c._edit, '9')
+    otro.setFocus()
+    app.processEvents()
+    assert c.value() == 3509 and c._edit.text() == '3.509'

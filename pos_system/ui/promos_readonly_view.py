@@ -10,6 +10,7 @@ from PyQt5.QtWidgets import (
 from PyQt5.QtGui import QFont, QColor
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal
 import threading
+from pos_system.ui.tablas import alinear_cabecera
 from pos_system.utils.formato import plata
 
 
@@ -66,6 +67,7 @@ class PromosReadOnlyView(QWidget):
         self.table = QTableWidget()
         self.table.setColumnCount(5)
         self.table.setHorizontalHeaderLabels(['Nombre', 'Descuento', 'Tipo', 'Cant. mínima', 'Productos'])
+        alinear_cabecera(self.table, centro=(1, 2, 3))
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)

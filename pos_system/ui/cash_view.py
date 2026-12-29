@@ -277,7 +277,7 @@ class CashView(QWidget):
             
             self.status_label.setText(
                 "<b>Estado:</b> <span style='color: #a01616;'>CAJA CERRADA</span><br>"
-                "<i>Debe abrir la caja para comenzar a realizar operaciones</i>"
+                "<i>Abrí la caja para empezar a vender</i>"
             )
             
             self.summary_label.setText("<i>No hay información disponible</i>")
@@ -376,7 +376,7 @@ class CashView(QWidget):
                     reply = QMessageBox.question(
                         self, 
                         'Retiro Registrado',
-                        f'Retiro registrado correctamente\n\nMonto: {plata(amount)}\n\n¿Desea abrir el ticket para imprimir?',
+                        f'Retiro registrado correctamente\n\nMonto: {plata(amount)}\n\n¿Abrir el ticket para imprimir?',
                         QMessageBox.Yes | QMessageBox.No,
                         QMessageBox.Yes
                     )
@@ -455,7 +455,7 @@ class CashView(QWidget):
                     reply = QMessageBox.question(
                         self,
                         'Caja Cerrada',
-                        f'Caja cerrada correctamente{diff_text}\n\n¿Desea abrir el reporte para imprimir?',
+                        f'Caja cerrada correctamente{diff_text}\n\n¿Abrir el reporte para imprimir?',
                         QMessageBox.Yes | QMessageBox.No,
                         QMessageBox.Yes
                     )
@@ -549,7 +549,7 @@ class WithdrawalDialog(QDialog):
             QMessageBox.warning(self, 'Error', 'El monto debe ser mayor a 0')
             return
         if not self.reason_input.toPlainText():
-            QMessageBox.warning(self, 'Error', 'Debe indicar el motivo del retiro')
+            QMessageBox.warning(self, 'Error', 'Indicá el motivo del retiro')
             return
         self.accept()
 

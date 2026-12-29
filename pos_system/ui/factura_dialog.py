@@ -278,7 +278,7 @@ class FacturaDialog(QDialog):
         # ── Items de la venta ────────────────────────────────────────────
         sale_items = self.sale.get('items', [])
         if sale_items:
-            items_group = QGroupBox(f'Items ({len(sale_items)})')
+            items_group = QGroupBox(f'Ítems ({len(sale_items)})')
             items_group.setFont(QFont('Segoe UI', 9, QFont.Bold))
             ig_layout = QVBoxLayout(items_group)
             ig_layout.setContentsMargins(8, 6, 8, 6)
@@ -366,7 +366,7 @@ class FacturaDialog(QDialog):
 
         self.cuit_cliente_input = QLineEdit('')
         self.cuit_cliente_input.setFont(QFont('Segoe UI', 10))
-        self.cuit_cliente_input.setPlaceholderText('Ej: 20123456789 (vacio = Consumidor Final)')
+        self.cuit_cliente_input.setPlaceholderText('Ej: 20123456789 (vacío = Consumidor Final)')
         cliente_layout.addRow('CUIT Cliente:', self.cuit_cliente_input)
 
         # Label de estado del lookup al padrón AFIP (se actualiza al consultar)
@@ -406,7 +406,7 @@ class FacturaDialog(QDialog):
 
         self.cae_input = QLineEdit('')
         self.cae_input.setFont(QFont('Segoe UI', 10))
-        self.cae_input.setPlaceholderText('CAE otorgado por AFIP (dejar vacio si no disponible)')
+        self.cae_input.setPlaceholderText('CAE otorgado por AFIP (dejar vacío si no disponible)')
         afip_layout.addRow('CAE:', self.cae_input)
 
         self.vto_cae_input = QLineEdit('')
@@ -453,7 +453,7 @@ class FacturaDialog(QDialog):
 
         # Badge CAE
         if self.emisor.get('cert_path') and self.emisor.get('key_path'):
-            badge = QLabel('CAE automatico — se solicitara a AFIP al generar')
+            badge = QLabel('CAE automático — se solicitará a AFIP al generar')
             badge.setStyleSheet(
                 'background:#fbeee5; color:#c1521f; border:1px solid #dcd6c8;'
                 'border-radius:6px; padding:6px 10px; font-size:10px;'
@@ -590,11 +590,11 @@ class FacturaDialog(QDialog):
             self.cuit_status_lbl.setText('')
             return
         if cuit.isdigit() and len(cuit) in (7, 8):
-            self.cuit_status_lbl.setText('DNI: se factura con DNI (sin consulta al padron)')
+            self.cuit_status_lbl.setText('DNI: se factura con DNI (sin consulta al padrón)')
             self.cuit_status_lbl.setStyleSheet('color:#3d7a3a; padding-left:2px;')
             return
         if not cuit.isdigit() or len(cuit) != 11:
-            self.cuit_status_lbl.setText('CUIT invalido (11 digitos) o DNI (7-8)')
+            self.cuit_status_lbl.setText('CUIT inválido (11 dígitos) o DNI (7-8)')
             self.cuit_status_lbl.setStyleSheet('color:#a01616; padding-left:2px;')
             return
         # Evitar re-lookup si el usuario sale y vuelve al mismo CUIT
@@ -629,7 +629,7 @@ class FacturaDialog(QDialog):
             pass
 
         self._last_lookup_cuit = cuit
-        self.cuit_status_lbl.setText('Consultando padron AFIP...')
+        self.cuit_status_lbl.setText('Consultando padrón AFIP...')
         self.cuit_status_lbl.setStyleSheet('color:#c1521f; padding-left:2px;')
 
         # Cortar worker previo si estaba corriendo
@@ -660,7 +660,7 @@ class FacturaDialog(QDialog):
     def _on_cuit_lookup_fail(self, cuit, exc):
         msg = str(exc)
         if 'ws_sr_padron_a5' in msg or 'no autoriza' in msg.lower() or 'delegation' in msg.lower():
-            self.cuit_status_lbl.setText('Cert sin permiso para padron — autorizalo en AFIP')
+            self.cuit_status_lbl.setText('Cert sin permiso para el padrón — autorizalo en AFIP')
         else:
             self.cuit_status_lbl.setText(f'Error: {msg[:60]}')
         self.cuit_status_lbl.setStyleSheet('color:#a01616; padding-left:2px;')

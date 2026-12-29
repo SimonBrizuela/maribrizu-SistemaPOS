@@ -146,7 +146,7 @@ class LoginDialog(QDialog):
         card_layout.addWidget(user_label)
 
         self.username_input = QLineEdit()
-        self.username_input.setPlaceholderText('Ingrese su usuario')
+        self.username_input.setPlaceholderText('Ingresá tu usuario')
         self.username_input.setFont(QFont('Segoe UI', 12))
         self.username_input.setMinimumHeight(42)
         card_layout.addWidget(self.username_input)
@@ -159,7 +159,7 @@ class LoginDialog(QDialog):
 
         self.password_input = QLineEdit()
         self.password_input.setEchoMode(QLineEdit.Password)
-        self.password_input.setPlaceholderText('Ingrese su contraseña')
+        self.password_input.setPlaceholderText('Ingresá tu contraseña')
         self.password_input.setFont(QFont('Segoe UI', 12))
         self.password_input.setMinimumHeight(42)
         self.password_input.returnPressed.connect(self.attempt_login)
