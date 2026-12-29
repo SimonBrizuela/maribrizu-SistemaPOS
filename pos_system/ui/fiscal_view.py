@@ -16,6 +16,7 @@ from PyQt5.QtGui import QFont, QColor
 from datetime import datetime, timezone, timedelta
 from pos_system.utils.firebase_sync import now_ar
 from pos_system.utils import historial_facturas as hf
+from pos_system.ui.hilos import arrancar_hilo
 from pos_system.ui.theme import COLORS as _T
 
 logger = logging.getLogger(__name__)
@@ -114,8 +115,7 @@ class FiscalView(QWidget):
         cabecera = QHBoxLayout()
         cabecera.setSpacing(12)
         title = QLabel('Facturación Electrónica AFIP')
-        title.setFont(QFont('Segoe UI', 15, QFont.Bold))
-        title.setStyleSheet('color: #c1521f;')
+        title.setObjectName('tituloVista')
         cabecera.addWidget(title, 0, Qt.AlignBaseline)
         self.lbl_subtitulo = QLabel('Las facturas de todas las cajas, separadas por emisor.')
         self.lbl_subtitulo.setStyleSheet(
@@ -861,8 +861,7 @@ class FiscalView(QWidget):
         cab = QHBoxLayout()
         cab.setSpacing(8)
         self.lbl_detalle_titulo = QLabel('Detalle de la factura')
-        self.lbl_detalle_titulo.setFont(QFont('Segoe UI', 12, QFont.Bold))
-        self.lbl_detalle_titulo.setStyleSheet(f'color:{_T["text"]}; background:transparent;')
+        self.lbl_detalle_titulo.setObjectName('tituloSeccion')
         cab.addWidget(self.lbl_detalle_titulo)
         cab.addStretch()
 
@@ -1030,11 +1029,11 @@ class FiscalView(QWidget):
             self.lbl_vacio.setText('Cargando facturas…')
             self.lbl_vacio_sub.setText('')
             self._tabla_stack.setCurrentIndex(1)
-        hilo = _CargaFacturasNube(gen, desde, hasta, self)
+        hilo = _CargaFacturasNube(gen, desde, hasta)
         hilo.listo.connect(self._nube_lista)
         hilo.finished.connect(lambda h=hilo: self._cargas.discard(h))
         self._cargas.add(hilo)
-        hilo.start()
+        arrancar_hilo(hilo)
 
     def _nube_lista(self, gen, nube):
         if gen != self._generacion:
@@ -1631,14 +1630,14 @@ class FiscalView(QWidget):
                 'afip_condicion_iva': 'condicion_iva', 'afip_punto_venta': 'punto_venta',
                 'afip_cert_path': 'cert_path', 'afip_key_path': 'key_path',
             }
+            valores = {r['key']: r['value'] for r in db.execute_query(
+                "SELECT key, value FROM config WHERE key LIKE 'afip_%'") or []}
             for db_key, field_key in field_map.items():
-                res = db.execute_query("SELECT value FROM config WHERE key=?", (db_key,))
-                if res and res[0]['value'] and field_key in self.cfg_fields:
-                    self.cfg_fields[field_key].setText(res[0]['value'])
+                if valores.get(db_key) and field_key in self.cfg_fields:
+                    self.cfg_fields[field_key].setText(valores[db_key])
             # Entorno
-            res = db.execute_query("SELECT value FROM config WHERE key='afip_produccion'")
-            if res and res[0]['value']:
-                self.cfg_produccion_check.setChecked(res[0]['value'] == '1')
+            if valores.get('afip_produccion'):
+                self.cfg_produccion_check.setChecked(valores['afip_produccion'] == '1')
         except Exception:
             pass
 

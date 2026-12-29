@@ -19,6 +19,8 @@ import subprocess
 import logging
 from pos_system.utils.firebase_sync import now_ar
 from pos_system.utils.afip_wsfe import iva_contenido_de
+from pos_system.ui.hilos import arrancar_hilo
+from pos_system.ui.tablas import alinear_cabecera
 from pos_system.utils.formato import plata
 
 logger = logging.getLogger(__name__)
@@ -224,7 +226,7 @@ class FacturaDialog(QDialog):
             }
 
     def init_ui(self):
-        self.setWindowTitle('Emitir Factura Electronica AFIP')
+        self.setWindowTitle('Emitir factura electrónica AFIP')
         self.setModal(True)
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
 
@@ -242,12 +244,13 @@ class FacturaDialog(QDialog):
 
         # ── Encabezado fijo ───────────────────────────────────────────────
         header_w = QWidget()
-        header_w.setStyleSheet('background: #fafaf7; border-bottom: 1px solid #dcd6c8;')
+        header_w.setObjectName('cabeceraFactura')
+        header_w.setStyleSheet('QWidget#cabeceraFactura { background: #fafaf7; border-bottom: 1px solid #dcd6c8; }')
         header_lay = QVBoxLayout(header_w)
         header_lay.setContentsMargins(16, 12, 16, 10)
         header_lay.setSpacing(2)
 
-        title = QLabel('Factura Electronica AFIP')
+        title = QLabel('Factura electrónica AFIP')
         title.setFont(QFont('Segoe UI', 13, QFont.Bold))
         title.setStyleSheet('color: #c1521f; background: transparent;')
         header_lay.addWidget(title)
@@ -283,7 +286,8 @@ class FacturaDialog(QDialog):
 
             itbl = QTableWidget()
             itbl.setColumnCount(4)
-            itbl.setHorizontalHeaderLabels(['Descripcion', 'Cant.', 'Precio', 'Subtotal'])
+            itbl.setHorizontalHeaderLabels(['Descripción', 'Cant.', 'Precio', 'Subtotal'])
+            alinear_cabecera(itbl, derecha=(2, 3), centro=(1,))
             itbl.setRowCount(len(sale_items))
             itbl.verticalHeader().setVisible(False)
             itbl.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -309,7 +313,9 @@ class FacturaDialog(QDialog):
                 price = float(it.get('unit_price', 0))
                 subtotal = float(it.get('subtotal', 0))
                 itbl.setItem(row, 0, QTableWidgetItem(name))
-                itbl.setItem(row, 1, QTableWidgetItem(cant_str))
+                ci = QTableWidgetItem(cant_str)
+                ci.setTextAlignment(Qt.AlignCenter)
+                itbl.setItem(row, 1, ci)
                 pi = QTableWidgetItem(plata(price))
                 pi.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 itbl.setItem(row, 2, pi)
@@ -637,7 +643,7 @@ class FacturaDialog(QDialog):
         w.ok.connect(self._on_cuit_lookup_ok)
         w.fail.connect(self._on_cuit_lookup_fail)
         self._cuit_lookup_thread = w
-        w.start()
+        arrancar_hilo(w)
 
     def _on_cuit_lookup_ok(self, cuit, data):
         if data is None:
@@ -1072,7 +1078,7 @@ class FacturaDialog(QDialog):
 
         worker.ok.connect(_ok)
         worker.fail.connect(_fail)
-        worker.start()
+        arrancar_hilo(worker)
         prog.exec_()
 
     def _do_generate_pdf(self, cae: str, vto_cae: str, nro_from_afip=None):

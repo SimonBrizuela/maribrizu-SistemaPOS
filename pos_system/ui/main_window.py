@@ -11,6 +11,7 @@ from PyQt5.QtGui import QFont, QKeySequence, QPixmap
 from datetime import datetime, timedelta, timezone
 from pos_system.utils.firebase_sync import now_ar
 
+from pos_system.ui.hilos import arrancar_hilo
 from pos_system.ui.products_view import ProductsView
 from pos_system.ui.sales_view import SalesView
 from pos_system.ui.cash_view import CashView
@@ -203,9 +204,11 @@ class MainWindow(QMainWindow):
             self.tabs.addTab(self.fiscal_view, 'Fiscal AFIP')
 
         main_layout.addWidget(self.tabs)
+        self._acomodar_pestanias()
 
         # Barra de estado
         self.status_bar = QStatusBar()
+        self.status_bar.setSizeGripEnabled(False)
         self.setStatusBar(self.status_bar)
         self.update_status_bar()
 
@@ -299,6 +302,8 @@ class MainWindow(QMainWindow):
             fs = 10; pad = '5px 12px'; h = 52
         else:
             fs = 9;  pad = '4px 10px'; h = 48
+        # Mismo alto para todos los botones y carteles del encabezado.
+        pad += '; min-height: 18px'
 
         header = QWidget()
         header.setObjectName('headerWidget')
@@ -989,7 +994,7 @@ class MainWindow(QMainWindow):
                 return
             from pos_system.ui.remote_terminal_listener import RemoteTerminalListener
             self._remote_terminal_listener = RemoteTerminalListener(fb.db)
-            self._remote_terminal_listener.start()
+            arrancar_hilo(self._remote_terminal_listener)
             logger.info("RemoteTerminal: listener iniciado.")
         except Exception as e:
             logger.warning(f"RemoteTerminal: no se pudo iniciar: {e}")
@@ -1082,7 +1087,7 @@ class MainWindow(QMainWindow):
             worker.step_changed.connect(_on_step,     Qt.DirectConnection)
             worker.progress.connect(_on_progress,     Qt.DirectConnection)
             worker.finished.connect(_on_finish,       Qt.DirectConnection)
-            worker.start()
+            arrancar_hilo(worker)
             self._silent_sync_worker = worker
         except Exception as e:
             logger.error(f"_run_sync_worker[{kind}]: error creando worker: {e}")
@@ -1246,6 +1251,23 @@ class MainWindow(QMainWindow):
     def _on_stock_refresh_slot(self):
         """Firebase reportó cambios de stock: agenda un refresco."""
         self._stock_refresh_timer.start()
+
+    def _acomodar_pestanias(self):
+        """Achica el margen de las pestañas si a tamaño normal no entran.
+
+        Al 125% de Windows en una notebook, Cajeros y Fiscal quedaban escondidas
+        detrás de unas flechitas."""
+        barra = self.tabs.tabBar()
+        angosta = self.width() < 1190 and self.tabs.count() > 8
+        if bool(barra.property('angosta')) != angosta:
+            barra.setProperty('angosta', angosta)
+            barra.style().unpolish(barra)
+            barra.style().polish(barra)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, 'tabs'):
+            self._acomodar_pestanias()
 
     def _refrescar_por_stock(self):
         try:
@@ -1767,7 +1789,7 @@ class MainWindow(QMainWindow):
             worker = DownloadWorker(main_window=self, write_trigger=False, force_full=True)
 
         worker.finished.connect(lambda ok, msg: self._on_silent_sync_done(ok, command, remote_pc))
-        worker.start()
+        arrancar_hilo(worker)
         self._silent_sync_worker = worker  # evitar GC
 
     def _on_silent_sync_done(self, success: bool, command: str, remote_pc: str):

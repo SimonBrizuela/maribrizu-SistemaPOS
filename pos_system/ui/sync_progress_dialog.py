@@ -11,6 +11,7 @@ from PyQt5.QtGui import QFont, QColor, QTextCursor
 import logging
 
 from pos_system.models.conjunto import precio_vendible
+from pos_system.ui.hilos import arrancar_hilo
 from pos_system.utils.firebase_sync import stock_de_la_nube
 
 logger = logging.getLogger(__name__)
@@ -899,9 +900,9 @@ class SyncProgressDialog(QDialog):
 
     # Colores para los tipos de log
     _LOG_COLORS = {
-        'ok':    '#3d7a3a',
-        'error': '#a01616',
-        'warn':  '#b07020',
+        'ok':    '#8fcf9f',
+        'error': '#f0a0a0',
+        'warn':  '#e6b566',
         'info':  '#9b958a',
     }
 
@@ -939,17 +940,17 @@ class SyncProgressDialog(QDialog):
     _SPINNER_FRAMES = ('⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏')
 
     def _init_ui(self, is_download: bool):
-        icon_char   = '⬇' if is_download else '⬆'
+        icon_char   = '↓' if is_download else '↑'
         title_text  = 'Descargando datos desde Firebase' if is_download else 'Subiendo datos a Firebase'
         total_steps = DownloadWorker.TOTAL_STEPS if is_download else 5
 
         self.setStyleSheet('''
-            QDialog { background: #f0f4f8; }
+            QDialog { background: #ece4d3; }
             QFrame#headerCard {
                 background: #1c1c1e;
                 border-radius: 12px;
             }
-            QLabel#dlgIcon  { font-size: 28px; color: #60a5fa; }
+            QLabel#dlgIcon  { font-size: 28px; color: #e8a27f; }
             QLabel#dlgTitle { font-size: 15px; font-weight: bold; color: #fafaf7; }
             QLabel#dlgStep  { font-size: 12px; color: #9b958a; }
             QLabel#statusBadge {
@@ -964,23 +965,19 @@ class SyncProgressDialog(QDialog):
                 font-size: 11px; color: #1c1c1e;
             }
             QProgressBar::chunk {
-                background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
-                    stop:0 #c1521f, stop:1 #06b6d4);
+                background: #c1521f;
                 border-radius: 6px;
             }
             QProgressBar#progressDone::chunk {
-                background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
-                    stop:0 #3d7a3a, stop:1 #3d7a3a);
+                background: #3d7a3a;
                 border-radius: 6px;
             }
             QProgressBar#progressError::chunk {
-                background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
-                    stop:0 #dc2626, stop:1 #a01616);
+                background: #a01616;
                 border-radius: 6px;
             }
             QProgressBar#detailBar::chunk {
-                background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
-                    stop:0 #0891b2, stop:1 #22d3ee);
+                background: #b07020;
                 border-radius: 4px;
             }
             QProgressBar#detailBar {
@@ -1001,9 +998,9 @@ class SyncProgressDialog(QDialog):
                 border-radius: 8px; font-size: 13px; font-weight: bold;
                 padding: 10px 32px;
             }
-            QPushButton#closeBtn:hover  { background: #c1521f; }
+            QPushButton#closeBtn:hover  { background: #a3441a; }
             QPushButton#closeBtn:disabled {
-                background: #5a5448; color: #9b958a;
+                background: #dcd6c8; color: #6f6a5d;
             }
         ''')
 
@@ -1045,7 +1042,7 @@ class SyncProgressDialog(QDialog):
         self.status_badge = QLabel('  EN PROCESO  ')
         self.status_badge.setObjectName('statusBadge')
         self.status_badge.setStyleSheet(
-            'QLabel { background: #1d4ed8; color: #c1521f;'
+            'QLabel { background: #c1521f; color: #ffffff;'
             ' font-size: 11px; font-weight: bold;'
             ' padding: 4px 10px; border-radius: 10px; }'
         )
@@ -1059,17 +1056,17 @@ class SyncProgressDialog(QDialog):
 
         self.spinner_lbl = QLabel(self._SPINNER_FRAMES[0])
         self.spinner_lbl.setFont(QFont('Consolas', 13))
-        self.spinner_lbl.setStyleSheet('color: #60a5fa;')
+        self.spinner_lbl.setStyleSheet('color: #e8a27f;')
         self.spinner_lbl.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         bottom_row.addWidget(self.spinner_lbl)
 
         self.running_lbl = QLabel('Operación en curso...')
-        self.running_lbl.setStyleSheet('color: #60a5fa; font-size: 11px; font-weight: 600;')
+        self.running_lbl.setStyleSheet('color: #e8a27f; font-size: 11px; font-weight: 600;')
         bottom_row.addWidget(self.running_lbl, 1)
 
         self.elapsed_lbl = QLabel('00:00')
         self.elapsed_lbl.setObjectName('elapsedLbl')
-        self.elapsed_lbl.setStyleSheet('color: #6f6a5d; font-size: 11px;')
+        self.elapsed_lbl.setStyleSheet('color: #c9c2b4; font-size: 11px;')
         self.elapsed_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         bottom_row.addWidget(self.elapsed_lbl)
 
@@ -1180,7 +1177,7 @@ class SyncProgressDialog(QDialog):
         self.worker.finished.connect(self._on_finished)
         # Ambos workers tienen pct_detail — conectar siempre
         self.worker.pct_detail.connect(self._on_detail)
-        self.worker.start()
+        arrancar_hilo(self.worker)
 
     # ── Slots ────────────────────────────────────────────────────────────
     def _on_progress(self, current, total):
@@ -1215,20 +1212,20 @@ class SyncProgressDialog(QDialog):
         m, s = divmod(secs, 60)
         elapsed_str = f'{m:02d}:{s:02d}'
         self.elapsed_lbl.setText(f'Duración: {elapsed_str}')
-        self.elapsed_lbl.setStyleSheet('color: #5a5448; font-size: 11px;')
+        self.elapsed_lbl.setStyleSheet('color: #c9c2b4; font-size: 11px;')
 
         if success:
             # Spinner → checkmark
             self.spinner_lbl.setText('OK')
-            self.spinner_lbl.setStyleSheet('color: #3d7a3a; font-size: 14px; font-weight: bold;')
+            self.spinner_lbl.setStyleSheet('color: #8fcf9f; font-size: 14px; font-weight: bold;')
 
             self.running_lbl.setText('Operación finalizada correctamente')
-            self.running_lbl.setStyleSheet('color: #3d7a3a; font-size: 11px; font-weight: 600;')
+            self.running_lbl.setStyleSheet('color: #8fcf9f; font-size: 11px; font-weight: 600;')
 
             # Badge verde
             self.status_badge.setText('  COMPLETADO  ')
             self.status_badge.setStyleSheet(
-                'QLabel { background: #14532d; color: #3d7a3a;'
+                'QLabel { background: #3d7a3a; color: #ffffff;'
                 ' font-size: 11px; font-weight: bold;'
                 ' padding: 4px 10px; border-radius: 10px; }'
             )
@@ -1247,15 +1244,15 @@ class SyncProgressDialog(QDialog):
         else:
             # Spinner → X
             self.spinner_lbl.setText('')
-            self.spinner_lbl.setStyleSheet('color: #a01616; font-size: 14px; font-weight: bold;')
+            self.spinner_lbl.setStyleSheet('color: #f0a0a0; font-size: 14px; font-weight: bold;')
 
             self.running_lbl.setText('La operación terminó con errores')
-            self.running_lbl.setStyleSheet('color: #a01616; font-size: 11px; font-weight: 600;')
+            self.running_lbl.setStyleSheet('color: #f0a0a0; font-size: 11px; font-weight: 600;')
 
             # Badge rojo
             self.status_badge.setText('  ERROR  ')
             self.status_badge.setStyleSheet(
-                'QLabel { background: #7f1d1d; color: #a01616;'
+                'QLabel { background: #a01616; color: #ffffff;'
                 ' font-size: 11px; font-weight: bold;'
                 ' padding: 4px 10px; border-radius: 10px; }'
             )

@@ -25,6 +25,7 @@ from PyQt5.QtWidgets import (
 )
 
 from pos_system.database.db_manager import DatabaseManager
+from pos_system.ui.hilos import arrancar_hilo
 from pos_system.utils.firebase_sync import now_ar
 from pos_system.utils.formato import plata
 
@@ -151,7 +152,7 @@ class NotaCreditoDialog(QDialog):
         # ── Datos de la factura original (read-only) ────────────────────────
         orig_box = QFrame()
         orig_box.setStyleSheet(
-            'QFrame { background:#fafaf7; border:1px solid #dcd6c8;'
+            '.QFrame { background:#fafaf7; border:1px solid #dcd6c8;'
             '         border-radius:8px; padding:8px; }'
         )
         ob = QFormLayout(orig_box)
@@ -183,7 +184,7 @@ class NotaCreditoDialog(QDialog):
         # ── Tipo de NC y total a anular ─────────────────────────────────────
         nc_box = QFrame()
         nc_box.setStyleSheet(
-            'QFrame { background:#fff5f5; border:2px solid #a01616;'
+            '.QFrame { background:#fff5f5; border:2px solid #a01616;'
             '         border-radius:8px; padding:10px; }'
         )
         nb = QFormLayout(nc_box)
@@ -196,7 +197,7 @@ class NotaCreditoDialog(QDialog):
 
         # Checkbox: NC parcial
         self.chk_parcial = QCheckBox('NC parcial (anular un monto menor)')
-        self.chk_parcial.setStyleSheet('color:#5a5448;')
+        self.chk_parcial.setStyleSheet('QCheckBox { color:#5a5448; background:transparent; }')
         self.chk_parcial.toggled.connect(self._on_parcial_toggled)
         nb.addRow('', self.chk_parcial)
 
@@ -242,7 +243,7 @@ class NotaCreditoDialog(QDialog):
         from PyQt5.QtWidgets import QFrame as _QFrame
         btn_bar = _QFrame()
         btn_bar.setStyleSheet(
-            'QFrame { background: #fafaf7; border-top: 1px solid #dcd6c8; }'
+            '.QFrame { background: #fafaf7; border-top: 1px solid #dcd6c8; }'
         )
         btn_row = QHBoxLayout(btn_bar)
         btn_row.setContentsMargins(16, 10, 16, 10)
@@ -443,7 +444,7 @@ class NotaCreditoDialog(QDialog):
         )
         self._worker.ok.connect(self._on_cae_ok)
         self._worker.fail.connect(self._on_cae_fail)
-        self._worker.start()
+        arrancar_hilo(self._worker)
 
     @staticmethod
     def _inferir_cond_iva_receptor(tipo_orig: str, cuit_cli: str) -> str:

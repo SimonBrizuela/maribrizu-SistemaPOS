@@ -32,6 +32,8 @@ from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTableWidget,
                              QDialogButtonBox, QDoubleSpinBox, QStackedWidget)
 from PyQt5.QtCore import Qt, QDate, QThread, pyqtSignal
 from PyQt5.QtGui import QFont, QColor
+from pos_system.ui.hilos import arrancar_hilo
+from pos_system.ui.tablas import alinear_cabecera
 from pos_system.ui.theme import COLORS as _T
 
 # Constantes cacheadas para evitar instanciar QFont/QColor por cada celda
@@ -140,8 +142,7 @@ class SalesHistoryView(QWidget):
         # ── Header: título + subtítulo ──
         head_col = QVBoxLayout(); head_col.setSpacing(1); head_col.setContentsMargins(0, 0, 0, 0)
         title = QLabel('Historial de Ventas')
-        title.setFont(QFont('Segoe UI', 16, QFont.Bold))
-        title.setStyleSheet(f'color:{_T["text"]}; background:transparent;')
+        title.setObjectName('tituloVista')
         head_col.addWidget(title)
         subtitle = QLabel('Buscá una venta, revisá su detalle y reimprimí o facturá desde acá.')
         subtitle.setStyleSheet(f'color:{_T["text_muted"]}; font-size:12px; background:transparent;')
@@ -158,8 +159,9 @@ class SalesHistoryView(QWidget):
         filter_scroll.setStyleSheet('QScrollArea { background:transparent; border:none; }')
 
         filter_frame = QFrame()
+        filter_frame.setObjectName('filtrosHist')
         filter_frame.setStyleSheet(
-            f'QFrame {{ background:{_T["surface"]}; border:1px solid {_T["border"]}; border-radius:8px; }}'
+            f'QFrame#filtrosHist {{ background:{_T["surface"]}; border:1px solid {_T["border"]}; border-radius:8px; }}'
         )
         filter_layout = QHBoxLayout(filter_frame)
         filter_layout.setContentsMargins(12, 8, 12, 8)
@@ -249,6 +251,7 @@ class SalesHistoryView(QWidget):
         self.sales_table.setHorizontalHeaderLabels(
             ['ID', 'Fecha y Hora', 'Tipo de Pago', 'Total', 'Recibido', 'Vuelto', 'Descuento']
         )
+        alinear_cabecera(self.sales_table, derecha=(3, 4, 5, 6), centro=(0, 2))
         self.sales_table.setSelectionBehavior(QTableWidget.SelectRows)
         self.sales_table.setSelectionMode(QTableWidget.SingleSelection)
         self.sales_table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -287,8 +290,7 @@ class SalesHistoryView(QWidget):
 
         detail_header = QHBoxLayout(); detail_header.setSpacing(8)
         detail_title = QLabel('Detalle de la Venta')
-        detail_title.setFont(QFont('Segoe UI', 12, QFont.Bold))
-        detail_title.setStyleSheet(f'color:{_T["text"]}; background:transparent;')
+        detail_title.setObjectName('tituloSeccion')
         detail_header.addWidget(detail_title)
         detail_header.addStretch()
 
@@ -343,6 +345,7 @@ class SalesHistoryView(QWidget):
         self.detail_table = QTableWidget()
         self.detail_table.setColumnCount(6)
         self.detail_table.setHorizontalHeaderLabels(['Producto', 'Precio Orig.', 'Precio Unit.', 'Cantidad', 'Descuento', 'Subtotal'])
+        alinear_cabecera(self.detail_table, derecha=(1, 2, 4, 5), centro=(3,))
         self.detail_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.detail_table.setSelectionMode(QTableWidget.NoSelection)
         self.detail_table.setAlternatingRowColors(True)
@@ -483,10 +486,10 @@ class SalesHistoryView(QWidget):
 
         self._loader_thread = _SalesLoaderThread(
             self.sale_model, from_date, to_date, payment_type,
-            limit=_PAGE_SIZE, offset=offset, parent=self
+            limit=_PAGE_SIZE, offset=offset
         )
         self._loader_thread.results_ready.connect(self._on_sales_loaded)
-        self._loader_thread.start()
+        arrancar_hilo(self._loader_thread)
 
     def _on_table_scroll(self, value):
         """Listener del scrollbar: si el usuario llegó cerca del fondo, prefetch."""
@@ -854,7 +857,7 @@ class EditSaleDialog(QDialog):
         self.items_updates = []
 
         self.setWindowTitle(f"Editar venta #{self.sale.get('id', '')}")
-        self.setMinimumSize(560, 460)
+        self.setMinimumSize(720, 460)
         self._build_ui()
         self._recalc_total()
 
@@ -917,6 +920,7 @@ class EditSaleDialog(QDialog):
         self.table = QTableWidget()
         self.table.setColumnCount(5)
         self.table.setHorizontalHeaderLabels(['Producto', 'Cant.', 'Precio unit.', 'Desc.', 'Subtotal'])
+        alinear_cabecera(self.table, derecha=(2, 4), centro=(1, 3))
         self.table.setRowCount(len(self.items))
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(44)
@@ -974,6 +978,8 @@ class EditSaleDialog(QDialog):
             # (44px) sin clipearse — el problema anterior era 40px en fila de 54
             # con 16px de margen (40+16 > 54).
             wrap = QWidget()
+            wrap.setObjectName('celdaPrecio')
+            wrap.setStyleSheet('QWidget#celdaPrecio { background: transparent; }')
             wlay = QHBoxLayout(wrap)
             wlay.setContentsMargins(8, 5, 8, 5)
             wlay.setSpacing(0)
@@ -1159,9 +1165,9 @@ class _PreFacturaDialog(QDialog):
         btn_nuevo.setCursor(Qt.PointingHandCursor)
         btn_nuevo.setToolTip('Cargar un cliente nuevo (busca el CUIT en el padrón AFIP)')
         btn_nuevo.setStyleSheet(
-            'QPushButton { background:#1877f2; color:white; border:none;'
+            'QPushButton { background:#ffffff; color:#1c1c1e; border:1px solid #dcd6c8;'
             ' border-radius:8px; padding:0 14px; font-weight:bold; }'
-            'QPushButton:hover { background:#0d5fc8; }'
+            'QPushButton:hover { background:#fafaf7; border-color:#c1521f; }'
         )
         btn_nuevo.clicked.connect(self._on_nuevo_cliente)
         cli_row.addWidget(btn_nuevo)
@@ -1184,7 +1190,7 @@ class _PreFacturaDialog(QDialog):
         cancel.clicked.connect(self.reject)
         btns.addWidget(cancel)
 
-        ok = QPushButton('Continuar →')
+        ok = QPushButton('Continuar')
         ok.setMinimumHeight(36)
         ok.setCursor(Qt.PointingHandCursor)
         ok.setFont(QFont('Segoe UI', 10, QFont.Bold))
