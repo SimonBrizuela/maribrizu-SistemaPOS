@@ -192,6 +192,8 @@ def aplicar_venta(unidades, contenido, restante, cantidad, vender_por,
 
 # ---------- Estilos (paleta del tema Graphite) -----------------------------
 from pos_system.ui.theme import COLORS as _GC
+from pos_system.models.conjunto import nombre_entero  # noqa: E402
+from pos_system.utils.formato import plata  # noqa: E402
 
 DIALOG_BG     = '#f4f1ea'   # más contrastado contra las cards blancas
 HEADER_BG     = _GC['surface']
@@ -795,7 +797,7 @@ class ConjuntoDialog(QDialog):
         u_short = UNIDADES[self.unidad_base]['short']
         self._header_sub.setText(
             f'{self._header_codigo} · {meta["label"]} de {format_num(self.contenido)}{u_short} · '
-            f'${format_num(self.precio_unidad)}/{u_short}'
+            f'{plata(round(self.precio_unidad, 2))}/{u_short}'
         )
 
     # ---------------------------------------------------------------- UI ----
@@ -833,7 +835,7 @@ class ConjuntoDialog(QDialog):
 
         hdr = QFrame()
         hdr.setStyleSheet(
-            f'QFrame {{ background: {HEADER_BG}; border-bottom: 1px solid {SOFT_BORDER}; }}'
+            f'.QFrame {{ background: {HEADER_BG}; border-bottom: 1px solid {SOFT_BORDER}; }}'
         )
         h = QHBoxLayout(hdr)
         h.setContentsMargins(18, 10, 14, 10)
@@ -861,7 +863,7 @@ class ConjuntoDialog(QDialog):
         close.setFocusPolicy(Qt.NoFocus)
         close.setStyleSheet(
             f'QPushButton {{ background: {PILL_BG}; color: {TEXT_DIM};'
-            f'                border: none; border-radius: 14px; font-size: 18px;'
+            f'                border: none; border-radius: 14px; font-size: 18px; padding: 0;'
             f'                font-family: {UI_FONT_CSS}; }}'
             f'QPushButton:hover {{ background: #ece8df; }}'
         )
@@ -871,7 +873,7 @@ class ConjuntoDialog(QDialog):
 
     def _build_body(self):
         body = QFrame()
-        body.setStyleSheet(f'QFrame {{ background: {DIALOG_BG}; }}')
+        body.setStyleSheet(f'.QFrame {{ background: {DIALOG_BG}; }}')
         v = QVBoxLayout(body)
         v.setContentsMargins(14, 8, 14, 8)
         v.setSpacing(6)
@@ -895,7 +897,7 @@ class ConjuntoDialog(QDialog):
     def _build_color_selector(self):
         wrap = QFrame()
         wrap.setStyleSheet(
-            f'QFrame {{ background: #fff; border: 1px solid {BORDER};'
+            f'.QFrame {{ background: #fff; border: 1px solid {BORDER};'
             f'           border-radius: 14px; }}'
         )
         outer = QVBoxLayout(wrap)
@@ -954,7 +956,7 @@ class ConjuntoDialog(QDialog):
         from PyQt5.QtWidgets import QLineEdit as _QLE2  # noqa: F401
         search_wrap = QFrame()
         search_wrap.setStyleSheet(
-            f'QFrame {{ background: {PILL_BG}; border: 1.5px solid {BORDER};'
+            f'.QFrame {{ background: {PILL_BG}; border: 1.5px solid {BORDER};'
             f'           border-radius: 8px; }}'
             f'QFrame:focus-within {{ border-color: {ACCENT}; background: #fff; }}'
         )
@@ -1095,7 +1097,7 @@ class ConjuntoDialog(QDialog):
         """
         wrap = QFrame()
         wrap.setStyleSheet(
-            f'QFrame {{ background: #fff; border: 1px solid {BORDER};'
+            f'.QFrame {{ background: #fff; border: 1px solid {BORDER};'
             f'           border-radius: 12px; }}'
         )
         h = QHBoxLayout(wrap)
@@ -1137,7 +1139,7 @@ class ConjuntoDialog(QDialog):
 
         wrap = QFrame()
         wrap.setStyleSheet(
-            f'QFrame {{ background: {PILL_BG}; border-radius: 12px;'
+            f'.QFrame {{ background: {PILL_BG}; border-radius: 12px;'
             f'           border: 1px solid {SOFT_BORDER}; }}'
         )
         h = QHBoxLayout(wrap)
@@ -1167,7 +1169,7 @@ class ConjuntoDialog(QDialog):
                     self._tab_buttons[(v, u)] = btn
                     h.addWidget(btn, 1)
             else:  # 'conjunto'
-                txt = f'{meta["label"]} entero'
+                txt = nombre_entero(self.tipo)
                 btn = _PillButton(txt)
                 btn.setFocusPolicy(Qt.NoFocus)
                 self._tab_group.addButton(btn)
@@ -1257,7 +1259,7 @@ class ConjuntoDialog(QDialog):
         # es cuánto queda y cuánto cobra. El precio va en grande a la derecha.
         self.preview_box = QFrame()
         self.preview_box.setStyleSheet(
-            f'QFrame {{ background: transparent; border: none; }}'
+            f'.QFrame {{ background: transparent; border: none; }}'
         )
         pv = QHBoxLayout(self.preview_box)
         pv.setContentsMargins(4, 0, 4, 0)
@@ -1282,7 +1284,7 @@ class ConjuntoDialog(QDialog):
 
         self.error_box = QFrame()
         self.error_box.setStyleSheet(
-            f'QFrame {{ background: #fff; border: 2px solid {DANGER_BORDER};'
+            f'.QFrame {{ background: #fff; border: 2px solid {DANGER_BORDER};'
             f'           border-radius: 12px; }}'
         )
         eh = QHBoxLayout(self.error_box)
@@ -1329,6 +1331,8 @@ class ConjuntoDialog(QDialog):
         # el ancho y achica el diálogo para que entre en pantallas chicas.
 
         left_w = QWidget(); left_w.setLayout(left)
+        left_w.setObjectName('columnaCantidad')
+        left_w.setStyleSheet('QWidget#columnaCantidad { background: transparent; }')
         grid.addWidget(left_w, 1)
         return grid
 
@@ -1348,7 +1352,7 @@ class ConjuntoDialog(QDialog):
 
         wrap = QFrame()
         wrap.setStyleSheet(
-            f'QFrame {{ background: {PILL_BG}; border: 1px solid {SOFT_BORDER};'
+            f'.QFrame {{ background: {PILL_BG}; border: 1px solid {SOFT_BORDER};'
             f'         border-radius: 10px; }}'
         )
         v = QVBoxLayout(wrap)
@@ -1448,8 +1452,8 @@ class ConjuntoDialog(QDialog):
             precio_por_m = precio_por_m * 100  # 100 cm = 1 m
         precio_por_cm = precio_por_m / 100.0
         self._calc_ref_lbl.setText(
-            f'1 m = ${format_num(round(precio_por_m, 2))}  ·  '
-            f'1 cm = ${format_num(round(precio_por_cm, 2))}'
+            f'1 m = {plata(round(precio_por_m, 2))}  ·  '
+            f'1 cm = {plata(round(precio_por_cm, 2))}'
         )
         # Cálculo del input
         raw = self._calc_input.text().strip().replace(',', '.')
@@ -1464,13 +1468,13 @@ class ConjuntoDialog(QDialog):
             costo = cantidad * precio_por_m
         else:  # cm
             costo = cantidad * precio_por_cm
-        self._calc_result_lbl.setText(f'${format_num(round(costo, 2))}')
+        self._calc_result_lbl.setText(plata(round(costo, 2)))
 
     def _build_lineas_box(self):
         """Lista de líneas commited (1 por agregado de color)."""
         wrap = QFrame()
         wrap.setStyleSheet(
-            f'QFrame {{ background: #fff; border: 1px solid {BORDER};'
+            f'.QFrame {{ background: #fff; border: 1px solid {BORDER};'
             f'           border-radius: 12px; }}'
         )
         outer = QVBoxLayout(wrap)
@@ -1523,7 +1527,7 @@ class ConjuntoDialog(QDialog):
     def _build_footer(self):
         ft = QFrame()
         ft.setStyleSheet(
-            f'QFrame {{ background: {HEADER_BG}; border-top: 1px solid {SOFT_BORDER}; }}'
+            f'.QFrame {{ background: {HEADER_BG}; border-top: 1px solid {SOFT_BORDER}; }}'
         )
         h = QHBoxLayout(ft)
         h.setContentsMargins(16, 10, 16, 10)
@@ -1534,8 +1538,8 @@ class ConjuntoDialog(QDialog):
         cancel.setCursor(Qt.PointingHandCursor)
         cancel.setFocusPolicy(Qt.NoFocus)
         cancel.setStyleSheet(
-            f'QPushButton {{ background: {PILL_BG}; color: {TEXT_DIM};'
-            f'                border: none; border-radius: 10px;'
+            f'QPushButton {{ background: {PILL_BG}; color: {TEXT_DARK};'
+            f'                border: 1px solid {BORDER}; border-radius: 10px;'
             f'                font-size: 15px; font-weight: 700;'
             f'                font-family: {UI_FONT_CSS}; }}'
             f'QPushButton:hover {{ background: #ece8df; }}'
@@ -1692,7 +1696,7 @@ class ConjuntoDialog(QDialog):
         row.setMinimumHeight(28)
         row.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         row.setStyleSheet(
-            f'QFrame {{ background: {DIALOG_BG}; border: 1px solid {SOFT_BORDER};'
+            f'.QFrame {{ background: {DIALOG_BG}; border: 1px solid {SOFT_BORDER};'
             f'           border-radius: 6px; }}'
         )
         h = QHBoxLayout(row)
@@ -1714,7 +1718,7 @@ class ConjuntoDialog(QDialog):
         lbl = QLabel(f'{prefix}{qty_txt}')
         lbl.setStyleSheet(f'color: {TEXT_DARK}; font-size: 12px; font-weight: 600; background: transparent; border: none;')
 
-        price = QLabel(f'${format_num(round(ln["precio_total"], 2))}')
+        price = QLabel(plata(round(ln["precio_total"], 2)))
         price.setStyleSheet(f'color: {TEXT_DARK}; font-size: 12px; font-weight: 700; background: transparent; border: none;')
 
         rm = QPushButton('×')
@@ -1724,7 +1728,7 @@ class ConjuntoDialog(QDialog):
         rm.setStyleSheet(
             f'QPushButton {{ background: transparent; color: {DANGER};'
             f'                border: 1px solid {SOFT_BORDER}; border-radius: 10px;'
-            f'                font-size: 13px; font-weight: 700; }}'
+            f'                font-size: 13px; font-weight: 700; padding: 0; }}'
             f'QPushButton:hover {{ background: #fee; border-color: {DANGER}; }}'
         )
         rm.clicked.connect(lambda _, i=idx: self._on_remove_linea(i))
@@ -2041,7 +2045,7 @@ class ConjuntoDialog(QDialog):
                 )
                 precio_pendiente = self._calcular_precio(cantidad)
                 self.preview_price.setText(
-                    f'${format_num(round(precio_pendiente, 2))}'
+                    f'{plata(round(precio_pendiente, 2))}'
                 )
                 puede_agregar_pendiente = True
 
@@ -2059,7 +2063,7 @@ class ConjuntoDialog(QDialog):
                     2
                 )
                 if total_actual > 0:
-                    self.confirm_btn.setText(f'Confirmar venta · ${format_num(total_actual)}')
+                    self.confirm_btn.setText(f'Confirmar venta · {plata(total_actual)}')
                 else:
                     self.confirm_btn.setText('Confirmar venta')
             else:

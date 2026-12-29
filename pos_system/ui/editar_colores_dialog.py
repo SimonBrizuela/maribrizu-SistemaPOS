@@ -19,6 +19,7 @@ from PyQt5.QtWidgets import (
     QDoubleSpinBox, QSpinBox,
 )
 
+from pos_system.models.conjunto import cerrados_de
 from pos_system.ui.theme import COLORS as _GC
 from pos_system.ui.conjunto_dialog import (
     parse_colores, TIPOS, UNIDADES, normalizar_unidad, format_num,
@@ -84,7 +85,7 @@ class EditarColoresDialog(QDialog):
 
         # Header
         hdr = QFrame()
-        hdr.setStyleSheet(f'QFrame {{ background: {_GC["surface"]}; border-bottom: 1px solid {_GC["border_soft"]}; }}')
+        hdr.setStyleSheet(f'.QFrame {{ background: {_GC["surface"]}; border-bottom: 1px solid {_GC["border_soft"]}; }}')
         hl = QVBoxLayout(hdr)
         hl.setContentsMargins(20, 14, 20, 12)
         hl.setSpacing(2)
@@ -104,7 +105,7 @@ class EditarColoresDialog(QDialog):
 
         # Body con scroll
         body = QFrame()
-        body.setStyleSheet(f'QFrame {{ background: {_GC["surface_alt"]}; }}')
+        body.setStyleSheet(f'.QFrame {{ background: {_GC["surface_alt"]}; }}')
         bl = QVBoxLayout(body)
         bl.setContentsMargins(20, 14, 20, 14)
         bl.setSpacing(10)
@@ -117,7 +118,7 @@ class EditarColoresDialog(QDialog):
         ch.setHorizontalSpacing(8)
         ch.setVerticalSpacing(0)
         lbl_style = f'color: {_GC["text_muted"]}; font-size: 10px; font-weight: 700; letter-spacing: 0.5px;'
-        for col, txt in enumerate(['COLOR', f'{TIPOS[self.tipo]["label"].upper()}S CERRADOS',
+        for col, txt in enumerate(['COLOR', cerrados_de(self.tipo).upper(),
                                    f'RESTANTE ({UNIDADES[self.unidad_base]["short"]})', '']):
             lbl = QLabel(txt)
             lbl.setStyleSheet(lbl_style)
@@ -135,6 +136,10 @@ class EditarColoresDialog(QDialog):
         scroll.setMinimumHeight(180)
 
         self._rows_container = QWidget()
+        self._rows_container.setObjectName('filasColores')
+        self._rows_container.setStyleSheet('QWidget#filasColores { background: transparent; }')
+        scroll.setStyleSheet('QScrollArea { background: transparent; border: none; }')
+        scroll.viewport().setAutoFillBackground(False)
         self._rows_layout = QVBoxLayout(self._rows_container)
         self._rows_layout.setContentsMargins(0, 0, 0, 0)
         self._rows_layout.setSpacing(6)
@@ -168,7 +173,7 @@ class EditarColoresDialog(QDialog):
 
         # Footer
         ft = QFrame()
-        ft.setStyleSheet(f'QFrame {{ background: {_GC["surface"]}; border-top: 1px solid {_GC["border_soft"]}; }}')
+        ft.setStyleSheet(f'.QFrame {{ background: {_GC["surface"]}; border-top: 1px solid {_GC["border_soft"]}; }}')
         fh = QHBoxLayout(ft)
         fh.setContentsMargins(16, 12, 16, 12)
         fh.setSpacing(10)
@@ -177,8 +182,8 @@ class EditarColoresDialog(QDialog):
         cancel.setMinimumHeight(44)
         cancel.setCursor(Qt.PointingHandCursor)
         cancel.setStyleSheet(
-            f'QPushButton {{ background: {_GC["surface_alt"]}; color: {_GC["text_dim"]};'
-            f'                border: none; border-radius: 8px;'
+            f'QPushButton {{ background: {_GC["surface_alt"]}; color: {_GC["text"]};'
+            f'                border: 1px solid {_GC["border"]}; border-radius: 8px;'
             f'                font-size: 14px; font-weight: 700; }}'
             f'QPushButton:hover {{ background: #ece8df; }}'
         )
@@ -216,7 +221,7 @@ class EditarColoresDialog(QDialog):
         # con cuatro campos y el resto se perdía sin aviso.
         row._variedad_original = dict(original) if isinstance(original, dict) else {}
         row.setStyleSheet(
-            f'QFrame {{ background: #fff; border: 1px solid {_GC["border_soft"]};'
+            f'.QFrame {{ background: #fff; border: 1px solid {_GC["border_soft"]};'
             f'           border-radius: 8px; }}'
         )
         g = QGridLayout(row)
@@ -243,7 +248,7 @@ class EditarColoresDialog(QDialog):
         rm.setStyleSheet(
             f'QPushButton {{ background: transparent; color: {_GC["danger"]};'
             f'                border: 1px solid {_GC["border_soft"]}; border-radius: 16px;'
-            f'                font-size: 18px; font-weight: 700; }}'
+            f'                font-size: 18px; font-weight: 700; padding: 0; }}'
             f'QPushButton:hover {{ background: #fee; border-color: {_GC["danger"]}; }}'
         )
 

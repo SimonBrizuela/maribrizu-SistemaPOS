@@ -312,6 +312,11 @@ class TestTresCajas:
             assert len(c1.cart) == 4
             foto('origen_cobrando', c3)
             c1._cobrando_vivo = False
+            c1.carrito_compartido.publicar_ya()     # como al cerrar la pantalla de cobro
+            # Si llegó a publicar que cobraba, que lo desmienta antes del corte:
+            # si no, la 3 ve "la están cobrando" y ni siquiera la pide.
+            assert cp.esperar(
+                lambda: not c3.carrito_compartido.doc_de('pc1').get('cobrando'), 15)
 
             # 8. La 1 se queda sin internet (deja de escuchar y de publicar): la
             #    3 pide, nadie contesta, se cancela y la venta sigue en la 1.

@@ -77,6 +77,12 @@ class User:
         logger.info(f"Login exitoso: {username} (rol: {user['role']})")
         return user
 
+    def tiene_clave_de_fabrica(self) -> bool:
+        """True si se entra con admin / admin123 (recién instalado)."""
+        admin = self.get_by_username('admin')
+        return bool(admin and admin['is_active']
+                    and admin['password_hash'] == _hash_password('admin123'))
+
     def get_by_username(self, username: str) -> Optional[Dict]:
         result = self.db.execute_query(
             "SELECT * FROM users WHERE username = ?", (username.lower(),)

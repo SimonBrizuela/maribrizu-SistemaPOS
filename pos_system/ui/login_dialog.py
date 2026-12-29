@@ -187,6 +187,9 @@ class LoginDialog(QDialog):
         hint.setStyleSheet(f'color: {_C["text_muted"]}; font-size: 10px;')
         hint.setAlignment(Qt.AlignCenter)
         hint.setFont(QFont('Segoe UI', 9))
+        # Solo mientras la clave de fábrica siga puesta: con la clave ya cambiada
+        # confunde, y no hace falta recordársela a quien pase por el mostrador.
+        hint.setVisible(self.user_model.tiene_clave_de_fabrica())
         main_layout.addWidget(hint)
 
         # ── Botón Primera Instalación ─────────────────────────────────────

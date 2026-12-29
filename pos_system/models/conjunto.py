@@ -50,6 +50,25 @@ TIPOS = {
     'otro':      {'label': 'Otro',      'unidad_default': 'u',  'vende_por': ['unidad', 'conjunto']},
 }
 
+_TIPOS_MASCULINOS = ('rollo', 'pack', 'papel', 'carton', 'otro')
+
+
+def nombre_entero(tipo) -> str:
+    """'Rollo entero', 'Caja entera'."""
+    t = tipo if tipo in TIPOS else 'otro'
+    return f'{TIPOS[t]["label"]} {"entero" if t in _TIPOS_MASCULINOS else "entera"}'
+
+
+def cerrados_de(tipo) -> str:
+    """'Rollos cerrados', 'Unidades cerradas'."""
+    t = tipo if tipo in TIPOS else 'otro'
+    primera, _, resto = TIPOS[t]['label'].partition(' ')
+    plural = primera + ('s' if primera[-1] in 'aeiouáéó' else 'es')
+    plural = plural.replace('ónes', 'ones').replace('Packes', 'Packs')
+    return (f'{plural}{" " + resto if resto else ""} '
+            f'{"cerrados" if t in _TIPOS_MASCULINOS else "cerradas"}')
+
+
 UNIDADES = {
     'm':   {'label': 'metros',      'short': 'm',  'base': 'longitud', 'factor': 1.0},
     'cm':  {'label': 'centímetros', 'short': 'cm', 'base': 'longitud', 'factor': 0.01},

@@ -90,7 +90,7 @@ class TurnoDialog(QDialog):
                 color: #1c1c1e;
             }
             QListWidget::item:selected { background: #c1521f; color: white; }
-            QListWidget::item:hover:!selected { background: #e8f0fe; }
+            QListWidget::item:hover:!selected { background: #fbeee5; }
             QLineEdit {
                 border: 1.5px solid #dcd6c8;
                 border-radius: 6px;
@@ -131,14 +131,14 @@ class TurnoDialog(QDialog):
         layout.setSpacing(10 if small else 12)
 
         # ── Título ──────────────────────────────────────────────────────
-        title_lbl = QLabel('Quien esta en el turno')
+        title_lbl = QLabel('¿Quién está en el turno?')
         title_lbl.setObjectName('title')
         title_lbl.setAlignment(Qt.AlignCenter)
         layout.addWidget(title_lbl)
 
         subtitle_lbl = QLabel(
-            'Selecciona un cajero de la lista o escribe el nombre.\n'
-            'Las ventas de este turno quedaran registradas a su nombre.'
+            'Elegí un cajero de la lista o escribí el nombre.\n'
+            'Las ventas de este turno quedarán registradas a su nombre.'
         )
         subtitle_lbl.setObjectName('subtitle')
         subtitle_lbl.setAlignment(Qt.AlignCenter)
@@ -165,13 +165,13 @@ class TurnoDialog(QDialog):
         layout.addWidget(self.cajeros_list)
 
         # ── Nombre libre ─────────────────────────────────────────────────
-        libre_lbl = QLabel('O escribe el nombre del turno:')
+        libre_lbl = QLabel('O escribí el nombre del turno:')
         libre_lbl.setFont(QFont('Segoe UI', 9, QFont.Bold))
         libre_lbl.setStyleSheet('color: #5a5448;')
         layout.addWidget(libre_lbl)
 
         self.nombre_input = QLineEdit()
-        self.nombre_input.setPlaceholderText('Ej: Carlos, Maria, Turno Noche...')
+        self.nombre_input.setPlaceholderText('Ej: Carlos, María, Turno Noche...')
         self.nombre_input.setText(self.turno_nombre)
         self.nombre_input.setMinimumHeight(36)
         self.nombre_input.returnPressed.connect(self._confirm)
@@ -179,7 +179,7 @@ class TurnoDialog(QDialog):
         layout.addWidget(self.nombre_input)
 
         # ── Countdown ────────────────────────────────────────────────────
-        self._countdown_lbl = QLabel(f'Se seleccionara automaticamente en {AUTOSELECT_SECONDS}s...')
+        self._countdown_lbl = QLabel(f'Se seleccionará automáticamente en {AUTOSELECT_SECONDS}s...')
         self._countdown_lbl.setStyleSheet('color: #6f6a5d; font-size: 9px;')
         self._countdown_lbl.setAlignment(Qt.AlignCenter)
         layout.addWidget(self._countdown_lbl)
@@ -189,7 +189,10 @@ class TurnoDialog(QDialog):
 
         # ── Botones (fijos abajo, fuera del scroll) ───────────────────────
         btn_bar = QWidget()
-        btn_bar.setStyleSheet('background: #fafaf7; border-top: 1px solid #ece8df;')
+        # Con selector: sin él, el fondo claro se lo comía también el botón
+        # Confirmar, que quedaba con letra blanca sobre blanco.
+        btn_bar.setObjectName('barraTurno')
+        btn_bar.setStyleSheet('QWidget#barraTurno { background: #fafaf7; border-top: 1px solid #ece8df; }')
         btn_row = QHBoxLayout(btn_bar)
         btn_row.setContentsMargins(14, 10, 14, 10)
         btn_row.setSpacing(10)
