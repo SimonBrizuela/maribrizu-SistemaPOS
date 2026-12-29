@@ -10,7 +10,6 @@ from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QFont, QKeySequence, QPixmap
 from datetime import datetime, timedelta, timezone
 from pos_system.utils.firebase_sync import now_ar
-from pos_system.utils.stock_links import has_links
 
 from pos_system.ui.products_view import ProductsView
 from pos_system.ui.sales_view import SalesView
@@ -25,6 +24,7 @@ from pos_system.ui.fiscal_view import FiscalView
 from pos_system.ui.components import MessageBox, Toast
 from pos_system.models.cash_register import CashRegister
 from pos_system.models.product import Product
+from pos_system.utils.formato import plata
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +51,9 @@ class MainWindow(QMainWindow):
     _sig_mp_refresh = pyqtSignal()
     # Señal thread-safe: la revisión de caja terminó (dict del aviso o None)
     _sig_caja_guard = pyqtSignal(object)
+    # Corre una función en el hilo de la pantalla. QTimer.singleShot no sirve
+    # para esto: llamado desde un hilo sin Qt no dispara nunca.
+    _sig_en_pantalla = pyqtSignal(object)
 
     def __init__(self, current_user: dict = None):
         super().__init__()
@@ -68,10 +71,20 @@ class MainWindow(QMainWindow):
         # ningún lado es peor que no ofrecerle nada.
         self._puede_abrir_caja = (self.current_user.get('role') == 'admin')
         self._listeners_started = False
+        self._sig_en_pantalla.connect(self._correr_en_pantalla)
+        # Los cambios de stock llegan de a muchos (cada venta de cada caja): se
+        # juntan y se refresca una vez.
+        self._stock_refresh_timer = QTimer(self)
+        self._stock_refresh_timer.setSingleShot(True)
+        self._stock_refresh_timer.setInterval(400)
+        self._stock_refresh_timer.timeout.connect(self._refrescar_por_stock)
         self.init_ui()
         # Después de construir la UI, preguntar quién está en el turno (solo admins)
         from PyQt5.QtCore import QTimer as _QT
         _QT.singleShot(300, self._prompt_turno)
+
+    def _correr_en_pantalla(self, tarea):
+        tarea()
 
     def init_ui(self):
         from pos_system.config import APP_NAME, WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT
@@ -589,7 +602,7 @@ class MainWindow(QMainWindow):
         try:
             current_register = self.cash_register.get_current()
             if current_register:
-                cash_status = f'Caja Abierta | Monto Inicial: ${current_register["initial_amount"]:.2f}'
+                cash_status = f'Caja Abierta | Monto Inicial: {plata(current_register["initial_amount"])}'
                 caja_short = f'Caja #{current_register.get("id", "?")}'
             else:
                 cash_status = 'Caja Cerrada'
@@ -617,15 +630,13 @@ class MainWindow(QMainWindow):
             return
         try:
             # Solo considerar stock real > 0 para el badge (stock 0 es normal en este sistema)
-            low_stock = self.product_model.get_low_stock(threshold=3)
-            # Filtrar los que tienen stock > 0 pero bajo (no los que son 0 por defecto)
-            real_low = [p for p in low_stock if p.get('stock', 0) > 0 and not has_links(p)]
+            bajos = self.product_model.contar_stock_bajo(threshold=3)
             products_tab_index = self.tabs.indexOf(self.products_view)
             if products_tab_index >= 0:
-                if real_low:
-                    self.tabs.setTabText(products_tab_index, f'Productos ({len(real_low)} bajo stock)')
+                if bajos:
+                    self.tabs.setTabText(products_tab_index, f'Productos ({bajos})')
                     self.tabs.setTabToolTip(products_tab_index,
-                                           f'{len(real_low)} producto(s) con stock bajo')
+                                           f'{bajos} con stock bajo')
                 else:
                     self.tabs.setTabText(products_tab_index, 'Productos')
                     self.tabs.setTabToolTip(products_tab_index, '')
@@ -714,11 +725,7 @@ class MainWindow(QMainWindow):
                         except Exception as e2:
                             logger.error(f"Startup: Error mergeando reporte de cierre: {e2}")
                         # Refrescar UI para que vea el cierre — desde main thread
-                        try:
-                            from PyQt5.QtCore import QTimer
-                            QTimer.singleShot(0, self.refresh_all_views)
-                        except Exception:
-                            pass
+                        self._sig_en_pantalla.emit(self.refresh_all_views)
                         return
 
                     # Caso B: remoto vacío o sin id → re-sincronizar como abierta
@@ -749,112 +756,15 @@ class MainWindow(QMainWindow):
                             f"Startup: Caja local #{local_reg['id']} cerrada — "
                             f"remoto tiene #{remote_id} abierta (nueva fuente de verdad)."
                         )
-                        try:
-                            from PyQt5.QtCore import QTimer
-                            QTimer.singleShot(0, self.refresh_all_views)
-                        except Exception:
-                            pass
+                        self._sig_en_pantalla.emit(self.refresh_all_views)
                         return
                 except Exception as e:
                     logger.warning(f"Startup: No se pudo verificar caja en Firebase: {e}")
             threading.Thread(target=_push_local_register_if_needed, daemon=True).start()
 
-            # 2. Listener de VENTAS desde otras computadoras.
-            # Bug anterior: refresh_all_views() solo leia la SQLite local (vacia en PC-B).
-            # Solucion: insertar la venta en la SQLite local antes de refrescar la vista.
-            def on_new_sale(sale_data):
-                sale_id = sale_data.get('sale_id')
-                from pos_system.utils.firebase_sync import _get_pc_id
-                # Ignorar ventas de esta misma PC (rebote de Firebase tras subir)
-                if sale_data.get('pc_id') == _get_pc_id():
-                    return
-                logger.info(f"Firebase: Nueva venta remota #{sale_id} (de {sale_data.get('pc_id','?')})")
-                _sale = dict(sale_data)
-
-                def _do_insert_sale():
-                    try:
-                        if not sale_id:
-                            self.refresh_all_views()
-                            return
-                        # No insertar si ya existe localmente (evitar duplicados)
-                        existing = self.db.execute_query(
-                            "SELECT id FROM sales WHERE id = ?", (sale_id,)
-                        )
-                        if existing:
-                            self.refresh_all_views()
-                            return
-                        # Caja a la que pertenece la venta: preferir la de la venta remota,
-                        # sino la caja local activa (fallback).
-                        remote_reg_id = _sale.get('cash_register_id')
-                        try:
-                            remote_reg_id = int(remote_reg_id) if remote_reg_id else None
-                        except Exception:
-                            remote_reg_id = None
-                        current = self.cash_register.get_current()
-                        local_open_id = current['id'] if current else None
-                        cash_register_id = remote_reg_id or local_open_id
-                        # Parsear fecha: convertir siempre a hora AR para matchear ventas locales
-                        created_at_raw = _sale.get('created_at')
-                        if hasattr(created_at_raw, 'timestamp'):
-                            from datetime import timezone as _tz, timedelta as _td
-                            _ar = _tz(_td(hours=-3))
-                            created_at = datetime.fromtimestamp(
-                                created_at_raw.timestamp(), tz=_tz.utc
-                            ).astimezone(_ar).strftime('%Y-%m-%d %H:%M:%S')
-                        elif isinstance(created_at_raw, str):
-                            # ISO con offset (ej. '2026-04-18T10:30:00-03:00') → hora AR
-                            try:
-                                _s = created_at_raw.replace('Z', '+00:00')
-                                _dt = datetime.fromisoformat(_s)
-                                if _dt.tzinfo is not None:
-                                    from datetime import timezone as _tz, timedelta as _td
-                                    _ar = _tz(_td(hours=-3))
-                                    created_at = _dt.astimezone(_ar).strftime('%Y-%m-%d %H:%M:%S')
-                                else:
-                                    created_at = _dt.strftime('%Y-%m-%d %H:%M:%S')
-                            except Exception:
-                                created_at = created_at_raw[:19].replace('T', ' ')
-                        else:
-                            created_at = now_ar().strftime('%Y-%m-%d %H:%M:%S')
-                        total        = float(_sale.get('total_amount', 0) or 0)
-                        payment_type = _sale.get('payment_type', 'cash')
-                        cajero       = _sale.get('cajero') or _sale.get('username', '')
-                        # Insertar venta con el mismo ID que tiene en Firebase y en PC-A
-                        self.db.execute_update(
-                            """INSERT OR IGNORE INTO sales
-                               (id, total_amount, payment_type, cash_received, change_given,
-                                created_at, cash_register_id, turno_nombre, notes)
-                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                            (sale_id, total, payment_type,
-                             float(_sale.get('cash_received', 0) or 0),
-                             float(_sale.get('change_given', 0) or 0),
-                             created_at, cash_register_id, cajero,
-                             'Sincronizado desde otra PC')
-                        )
-                        # Solo actualizar totales de la caja si la venta pertenece
-                        # a la caja local actualmente ABIERTA (evita sumar ventas
-                        # de cajas viejas o de otras PCs a la caja local nueva).
-                        if (cash_register_id
-                                and local_open_id
-                                and cash_register_id == local_open_id):
-                            if payment_type == 'cash':
-                                self.db.execute_update(
-                                    "UPDATE cash_register SET cash_sales = cash_sales + ?, total_sales = total_sales + ? WHERE id = ?",
-                                    (total, total, cash_register_id)
-                                )
-                            else:
-                                self.db.execute_update(
-                                    "UPDATE cash_register SET transfer_sales = transfer_sales + ?, total_sales = total_sales + ? WHERE id = ?",
-                                    (total, total, cash_register_id)
-                                )
-                        logger.info(f"Firebase: Venta #{sale_id} insertada localmente (${total:.2f}, {payment_type}).")
-                    except Exception as e:
-                        logger.error(f"Firebase: Error insertando venta remota #{sale_id}: {e}")
-                    self.refresh_all_views()
-
-                QTimer.singleShot(0, _do_insert_sale)
-
-            fb.start_sales_listener(on_new_sale)
+            # 2. Las ventas de las otras cajas NO se copian a esta base: cada PC
+            # numera las suyas, y sumarlas acá inflaría el efectivo de esta caja.
+            # El total del día entre todas lo arma el panel.
 
             # 3. Listener de PERFILES DE FACTURACIÓN desde la web
             # Migración one-shot: refresca certs desde Firestore por si quedaron viejos.
@@ -1188,7 +1098,7 @@ class MainWindow(QMainWindow):
                                  'msg': result_box['msg'][:200]})
         except Exception:
             pass
-        QTimer.singleShot(0, self.refresh_all_views)
+        self._sig_en_pantalla.emit(self.refresh_all_views)
         return (result_box['ok'], result_box['msg'] or 'ok')
 
     def _cmd_sync_upload(self, _param=None):
@@ -1236,7 +1146,7 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
-        QTimer.singleShot(0, self.refresh_all_views)
+        self._sig_en_pantalla.emit(self.refresh_all_views)
         return (True,
                 f"locales={checked}, eliminados={deleted}, soft-delete={softdeleted}")
 
@@ -1290,7 +1200,7 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
-        QTimer.singleShot(0, self.refresh_all_views)
+        self._sig_en_pantalla.emit(self.refresh_all_views)
         return (True,
                 f"codigos={checked}, eliminados={deleted}, soft-delete={softdeleted}")
 
@@ -1304,13 +1214,13 @@ class MainWindow(QMainWindow):
                 if getattr(_sys, 'frozen', False):
                     _sp.Popen([_sys.executable], cwd=str(Path(_sys.executable).parent))
                 else:
-                    _sp.Popen([_sys.executable, '-m', 'pos_system'])
+                    _sp.Popen([_sys.executable, _sys.argv[0]])
             except Exception as e:
                 logger.error(f"Restart: no se pudo lanzar instancia nueva: {e}")
             QApplication.instance().quit()
 
         # Dar 1500ms para que el comando llegue a 'done' antes de salir
-        QTimer.singleShot(1500, _do_restart)
+        self._sig_en_pantalla.emit(lambda: QTimer.singleShot(1500, _do_restart))
         return (True, 'reinicio agendado')
 
 
@@ -1334,7 +1244,10 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(1500, self._check_caja_guard)
 
     def _on_stock_refresh_slot(self):
-        """Firebase reportó cambios de stock — refrescar vistas de productos/ventas."""
+        """Firebase reportó cambios de stock: agenda un refresco."""
+        self._stock_refresh_timer.start()
+
+    def _refrescar_por_stock(self):
         try:
             if self.products_view is not None:
                 self.products_view.refresh_data()
@@ -1737,12 +1650,10 @@ class MainWindow(QMainWindow):
                 if hasattr(self, 'sales_view') and hasattr(self.sales_view, '_firebase_full_sync'):
                     self.sales_view._firebase_full_sync()
                     # Resetear el timer para que cuente 2hs desde ahora
-                    from PyQt5.QtCore import QTimer
-                    QTimer.singleShot(0, lambda: self.sales_view._firebase_sync_timer.start())
+                    self._sig_en_pantalla.emit(self.sales_view._firebase_sync_timer.start)
                 # También actualizar la vista de promos readonly
                 if hasattr(self, 'promos_readonly_view'):
-                    from PyQt5.QtCore import QTimer
-                    QTimer.singleShot(0, self.promos_readonly_view.refresh_data)
+                    self._sig_en_pantalla.emit(self.promos_readonly_view.refresh_data)
                 promos = getattr(self.sales_view, '_firebase_promos', [])
                 activas = sum(1 for p in promos if p.get('activo') is True)
                 self.cloud_sync_info.emit(f'Firebase sincronizado — {activas} promo(s) activa(s)')
@@ -1788,7 +1699,7 @@ class MainWindow(QMainWindow):
                 'applying':    f'OK Instalando v{version}...',
             }
             text = labels.get(stage, stage)
-            QTimer.singleShot(0, lambda: self.update_btn.setText(text))
+            self._sig_en_pantalla.emit(lambda: self.update_btn.setText(text))
 
         def on_done(success):
             self._sig_update_ready.emit(success)
@@ -1888,7 +1799,9 @@ class MainWindow(QMainWindow):
     def _on_delta_sync_done(self, n_updated: int):
         """Slot ejecutado en hilo principal cuando el delta sync termina."""
         if n_updated > 0:
-            self.products_view.refresh_data()
+            # El cajero no tiene pestaña Productos: refrescar solo esa vista
+            # reventaba acá y Ventas seguía buscando con los precios viejos.
+            self._refrescar_por_stock()
             Toast.info(self, f'{n_updated} producto{"s" if n_updated != 1 else ""} actualizado{"s" if n_updated != 1 else ""} desde Firebase')
             logger.info(f"Delta sync: {n_updated} productos aplicados a la vista.")
 

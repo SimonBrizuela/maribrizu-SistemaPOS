@@ -240,6 +240,32 @@ class Product:
         results = self.db.execute_query(query)
         return [r['category'] for r in results]
 
+    def contar_stock_bajo(self, threshold: int = 3) -> int:
+        """Cuántos productos con stock propio quedaron bajos.
+
+        Es `get_low_stock` sin los que están en cero ni los vinculados, pero solo
+        cuenta: el cartel de Ventas lo pide todo el tiempo y traer las 38 columnas
+        de cada producto trababa la pantalla.
+        """
+        from pos_system.utils.stock_links import has_links
+        con_vinculo = self.db.execute_query(
+            "SELECT vinculaciones, vinculado_a, vinculado_cantidad FROM products "
+            "WHERE id != 0 AND stock > 0 AND COALESCE(es_conjunto, 0) = 0 "
+            "  AND stock <= COALESCE(stock_min, ?) "
+            "  AND (COALESCE(vinculaciones, '') NOT IN ('', '[]') OR COALESCE(vinculado_a, '') != '')",
+            (threshold,)) or []
+        clasicos = self.db.execute_query(
+            "SELECT COUNT(*) AS n FROM products "
+            "WHERE id != 0 AND stock > 0 AND COALESCE(es_conjunto, 0) = 0 "
+            "  AND stock <= COALESCE(stock_min, ?)", (threshold,))[0]['n']
+        conjuntos = self.db.execute_query(
+            "SELECT stock_min, conjunto_contenido, conjunto_total, conjunto_colores, "
+            "       vinculaciones, vinculado_a, vinculado_cantidad FROM products "
+            "WHERE id != 0 AND stock > 0 AND COALESCE(es_conjunto, 0) = 1") or []
+        return (clasicos - sum(1 for p in con_vinculo if has_links(p))
+                + sum(1 for p in self._conjuntos_bajos(conjuntos, threshold)
+                      if not has_links(p)))
+
     def get_low_stock(self, threshold: int = 5) -> List[Dict]:
         """Obtiene productos con stock bajo (excluye sentinel y servicios).
 
@@ -266,6 +292,11 @@ class Product:
             "ORDER BY name ASC"
         ) or []
 
+        return list(clasicos) + self._conjuntos_bajos(conjuntos, threshold)
+
+    @staticmethod
+    def _conjuntos_bajos(conjuntos, threshold) -> List[Dict]:
+        """De una lista de conjuntos, los que quedaron bajos."""
         bajos_conj = []
         for p in conjuntos:
             umbral = p.get('stock_min')
@@ -307,4 +338,4 @@ class Product:
                 if t_agg <= umbral:
                     bajos_conj.append(p)
 
-        return list(clasicos) + bajos_conj
+        return bajos_conj

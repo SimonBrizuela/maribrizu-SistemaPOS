@@ -4443,147 +4443,22 @@ class FirebaseSync:
         if not self.enabled:
             return
         def _watch(col_snapshot, changes, read_time):
-            from PyQt5.QtCore import QTimer
-            # download_users accede SQLite → debe correr en hilo principal
-            def _do():
-                try:
-                    count = self.download_users(db_manager)
-                    logger.info(f"Firebase: cajeros actualizados en tiempo real ({count}).")
-                    if on_change:
-                        on_change()
-                except Exception as e:
-                    logger.error(f"Firebase: error en listener de cajeros: {e}")
-            QTimer.singleShot(0, _do)
+            # Cada consulta abre su propia conexión, así que se puede escribir
+            # desde este hilo. Antes se agendaba con QTimer, que desde acá no
+            # dispara: un cajero nuevo aparecía recién al reiniciar el POS.
+            try:
+                count = self.download_users(db_manager)
+                logger.info(f"Firebase: cajeros actualizados en tiempo real ({count}).")
+                if on_change:
+                    on_change()
+            except Exception as e:
+                logger.error(f"Firebase: error en listener de cajeros: {e}")
         try:
             watcher = self.db.collection('cajeros').on_snapshot(_watch)
             self._listeners.append(watcher)
             logger.info("Firebase: Listener de cajeros activado.")
         except Exception as e:
             logger.error(f"Firebase: No se pudo iniciar listener de cajeros: {e}")
-
-    def start_sales_listener(self, on_new_sale: Callable = None):
-        """
-        Escucha cambios en 'ventas' en tiempo real.
-        Llama on_new_sale(sale_data: dict) cuando se registra una venta desde otra computadora.
-        """
-        if not self.enabled:
-            return
-        
-        def _watch(col_snapshot, changes, read_time):
-            try:
-                from google.cloud.firestore_v1.watch import ChangeType
-                for change in changes:
-                    if change.type == ChangeType.ADDED or change.type == ChangeType.MODIFIED:
-                        doc_data = change.document.to_dict() or {}
-
-                        # Ignorar ventas históricas subidas en batch (>5 min de antigüedad)
-                        created_raw = doc_data.get('created_at')
-                        if created_raw is not None:
-                            try:
-                                if isinstance(created_raw, datetime):
-                                    sale_dt = created_raw
-                                    if sale_dt.tzinfo is None:
-                                        sale_dt = sale_dt.replace(tzinfo=_TZ_AR)
-                                else:
-                                    sale_dt = self._parse_dt(created_raw).replace(tzinfo=_TZ_AR)
-                                age = datetime.now(timezone.utc) - sale_dt.astimezone(timezone.utc)
-                                if age.total_seconds() > 300:
-                                    logger.debug(f"Firebase: Venta #{doc_data.get('sale_id')} ignorada (histórica, {int(age.total_seconds())}s)")
-                                    continue
-                            except Exception:
-                                pass
-
-                        logger.info(f"Firebase: Nueva venta detectada #{doc_data.get('sale_id')}")
-                        if on_new_sale:
-                            on_new_sale(doc_data)
-            except Exception as e:
-                logger.error(f"Firebase: error en listener de ventas: {e}")
-        
-        # Acotar el listener a las ventas de los ultimos 5 min. Sin este filtro,
-        # on_snapshot baja TODA la coleccion 'ventas' en cada (re)conexion y recien
-        # el handler descarta las viejas en memoria (age > 300) — pagando lecturas
-        # por toda la historia para quedarse con las nuevas. El SDK admin no tiene
-        # cache local, asi que cada arranque/reconexion repetia ese costo. El margen
-        # de 5 min cubre relojes desincronizados / writes en transito alrededor del
-        # arranque; las ventas nuevas (created_at = ahora) siempre caen en la ventana.
-        cutoff = datetime.now(timezone.utc) - timedelta(minutes=5)
-        try:
-            from google.cloud.firestore_v1.base_query import FieldFilter
-            col_query = self.db.collection('ventas').where(
-                filter=FieldFilter('created_at', '>=', cutoff)
-            )
-        except ImportError:
-            col_query = self.db.collection('ventas').where('created_at', '>=', cutoff)
-        try:
-            watcher = col_query.on_snapshot(_watch)
-            self._listeners.append(watcher)
-            logger.info(f"Firebase: Listener de ventas activado (filtro: > {cutoff.isoformat()}).")
-        except Exception as e:
-            logger.error(f"Firebase: No se pudo iniciar listener de ventas: {e}")
-
-    def start_cash_closing_listener(self, on_closing: Callable = None):
-        """
-        Escucha cambios en 'cierres_caja' en tiempo real.
-        Llama on_closing(closing_report: dict) cuando se cierra caja desde otra computadora.
-        """
-        if not self.enabled:
-            return
-        
-        def _watch(col_snapshot, changes, read_time):
-            try:
-                from google.cloud.firestore_v1.watch import ChangeType
-                from PyQt5.QtCore import QTimer
-                for change in changes:
-                    if change.type == ChangeType.ADDED or change.type == ChangeType.MODIFIED:
-                        doc_data = change.document.to_dict() or {}
-
-                        # Bug 2: ignorar cierres históricos subidos como batch (>5 min de antigüedad)
-                        fecha_cierre_raw = doc_data.get('fecha_cierre')
-                        if fecha_cierre_raw is not None:
-                            try:
-                                if isinstance(fecha_cierre_raw, datetime):
-                                    cierre_dt = fecha_cierre_raw
-                                    if cierre_dt.tzinfo is None:
-                                        cierre_dt = cierre_dt.replace(tzinfo=_TZ_AR)
-                                else:
-                                    cierre_dt = self._parse_dt(fecha_cierre_raw).replace(tzinfo=_TZ_AR)
-                                age = datetime.now(timezone.utc) - cierre_dt.astimezone(timezone.utc)
-                                if age.total_seconds() > 300:
-                                    logger.debug(
-                                        f"Firebase: Cierre #{doc_data.get('register_id')} ignorado "
-                                        f"(histórico, {int(age.total_seconds())}s de antigüedad)"
-                                    )
-                                    continue
-                            except Exception as _te:
-                                logger.debug(f"Firebase: No se pudo verificar antigüedad del cierre: {_te}")
-
-                        logger.info(f"Firebase: Cierre de caja detectado #{doc_data.get('register_id')}")
-                        if on_closing:
-                            # Bug 1: pasar al hilo principal de Qt para evitar crash por threading
-                            _d = doc_data
-                            QTimer.singleShot(0, lambda d=_d: on_closing(d))
-            except Exception as e:
-                logger.error(f"Firebase: error en listener de cierres: {e}")
-        
-        # Mismo criterio que el listener de ventas: solo escuchar cierres recientes.
-        # Los docs de caja ABIERTA tienen fecha_cierre='' (string) y quedan fuera del
-        # rango >= cutoff (Timestamp), que es justo lo que queremos: este listener solo
-        # reacciona a cierres. El handler ya descartaba los historicos (age > 300).
-        cutoff = datetime.now(timezone.utc) - timedelta(minutes=5)
-        try:
-            from google.cloud.firestore_v1.base_query import FieldFilter
-            col_query = self.db.collection('cierres_caja').where(
-                filter=FieldFilter('fecha_cierre', '>=', cutoff)
-            )
-        except ImportError:
-            col_query = self.db.collection('cierres_caja').where('fecha_cierre', '>=', cutoff)
-        try:
-            watcher = col_query.on_snapshot(_watch)
-            self._listeners.append(watcher)
-            logger.info(f"Firebase: Listener de cierres de caja activado (filtro: > {cutoff.isoformat()}).")
-        except Exception as e:
-            logger.error(f"Firebase: No se pudo iniciar listener de cierres: {e}")
-
 
     def sync_perfiles(self, db_manager):
         """Sube todos los perfiles de facturación activos a Firestore."""

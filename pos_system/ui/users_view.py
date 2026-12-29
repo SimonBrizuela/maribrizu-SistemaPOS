@@ -3,6 +3,8 @@ User management view - only accessible by admin role.
 Permite crear/editar/desactivar cajeros desde el panel de administrador.
 """
 import logging
+from datetime import datetime
+
 from PyQt5.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTableWidget,
                              QTableWidgetItem, QPushButton, QLabel, QDialog,
                              QFormLayout, QLineEdit, QComboBox, QMessageBox,
@@ -208,7 +210,6 @@ class UsersView(QWidget):
             last_login = user.get('last_login') or 'Nunca'
             if last_login != 'Nunca':
                 try:
-                    from pos_system.utils.firebase_sync import now_ar
                     dt = datetime.fromisoformat(last_login)
                     last_login = dt.strftime('%d/%m/%Y %H:%M')
                 except Exception:

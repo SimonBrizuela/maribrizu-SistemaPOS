@@ -16,6 +16,7 @@ class DatabaseManager:
             from pos_system.config import DATABASE_PATH
             db_path = str(DATABASE_PATH)
         self.db_path = Path(db_path)
+        self._wal_listo = False
         self._ensure_db_exists()
         
     def _ensure_db_exists(self):
@@ -25,7 +26,11 @@ class DatabaseManager:
     def _setup_connection(self, conn):
         """Configura la conexión SQLite con timezone local y otras opciones."""
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode = WAL")
+        # WAL queda grabado en el archivo: pedirlo en cada consulta era un tercio
+        # de lo que tardaba una consulta chica.
+        if not self._wal_listo:
+            conn.execute("PRAGMA journal_mode = WAL")
+            self._wal_listo = True
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA busy_timeout = 5000")
         # Registrar función para hora de Argentina (UTC-3), reemplaza CURRENT_TIMESTAMP que usa UTC
@@ -99,6 +104,7 @@ class DatabaseManager:
             
     def initialize_database(self):
         """Crea todas las tablas necesarias usando context manager para seguridad transaccional"""
+        self._wal_listo = False
         with self.get_connection() as conn:
             cursor = conn.cursor()
             
@@ -1113,35 +1119,30 @@ class DatabaseManager:
         log = logging.getLogger(__name__)
         result = {'grupos': 0, 'borrados': 0, 'soft_deleted': 0, 'restaurados': 0}
         try:
-            grupos = self.execute_query(
-                "SELECT TRIM(LOWER(REPLACE(name, '[DUPLICADO] ', ''))) as norm_name, "
-                "       COUNT(*) as cnt "
-                "FROM products "
-                "WHERE name IS NOT NULL AND TRIM(name) != '' "
-                "GROUP BY norm_name HAVING cnt > 1"
-            ) or []
+            # Una sola pasada: antes se recorría la tabla entera por cada nombre
+            # repetido y la ventana tardaba dos segundos más en aparecer.
+            # Prioridades: conjunto > sincronizado con Firebase > más reciente.
+            # NO usamos stock como criterio: hay productos sin stock legítimos
+            # (servicios, agotados, etc.) y no queremos discriminarlos.
+            grupos = {}
+            for r in self.execute_query(
+                "SELECT * FROM ("
+                "  SELECT id, name, firebase_id, stock, updated_at, "
+                "         COALESCE(es_conjunto, 0) as es_conjunto, "
+                "         COALESCE(LENGTH(COALESCE(firebase_id,'')),0) as fb_len, "
+                "         TRIM(LOWER(REPLACE(name, '[DUPLICADO] ', ''))) as norm_name, "
+                "         COUNT(*) OVER (PARTITION BY "
+                "             TRIM(LOWER(REPLACE(name, '[DUPLICADO] ', '')))) as cnt "
+                "  FROM products WHERE name IS NOT NULL AND TRIM(name) != ''"
+                ") WHERE cnt > 1 "
+                "ORDER BY norm_name, es_conjunto DESC, fb_len DESC, updated_at DESC, id DESC"
+            ) or []:
+                grupos.setdefault(r['norm_name'], []).append(r)
             if not grupos:
                 return result
             result['grupos'] = len(grupos)
 
-            for g in grupos:
-                norm = g['norm_name']
-                rows = self.execute_query(
-                    "SELECT id, name, firebase_id, stock, updated_at, "
-                    "       COALESCE(es_conjunto, 0) as es_conjunto, "
-                    "       COALESCE(LENGTH(COALESCE(firebase_id,'')),0) as fb_len "
-                    "FROM products "
-                    "WHERE TRIM(LOWER(REPLACE(name, '[DUPLICADO] ', ''))) = ? "
-                    # Prioridades: conjunto > sincronizado con Firebase > más reciente.
-                    # NO usamos stock como criterio: hay productos sin stock
-                    # legítimos (servicios, agotados, etc.) y no queremos
-                    # discriminarlos.
-                    "ORDER BY es_conjunto DESC, "
-                    "         fb_len DESC, "
-                    "         updated_at DESC, "
-                    "         id DESC",
-                    (norm,)
-                ) or []
+            for rows in grupos.values():
                 if len(rows) <= 1:
                     continue
                 # Mismo nombre no es mismo producto: COLLAR INFINITO son tres
