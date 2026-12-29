@@ -9,6 +9,8 @@ import zipfile
 import urllib.request
 from pathlib import Path
 
+from pos_system.utils.conexion_segura import abrir
+
 logger = logging.getLogger('__main__')
 
 _update_cache = {
@@ -42,7 +44,7 @@ def check_for_updates(current_version: str, repo: str, callback=None):
                 'Accept': 'application/vnd.github+json',
                 'User-Agent': 'SistemaPOS-Updater'
             })
-            with urllib.request.urlopen(req, timeout=8) as resp:
+            with abrir(req, timeout=8) as resp:
                 data = json.loads(resp.read().decode())
 
             tag = data.get('tag_name', '').lstrip('v')
@@ -102,7 +104,7 @@ def _chunked_download(url: str, dest: Path, on_progress=None):
     LOG_EVERY = 1024 * 1024 * 10  # log cada 10 MB
 
     req = urllib.request.Request(url, headers={'User-Agent': 'SistemaPOS-Updater'})
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    with abrir(req, timeout=30) as resp:
         total = int(resp.headers.get('Content-Length') or 0)
         downloaded = 0
         last_logged = 0

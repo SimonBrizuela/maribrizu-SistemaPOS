@@ -48,6 +48,8 @@ import threading
 import time
 import urllib.error
 import urllib.request
+
+from pos_system.utils.conexion_segura import abrir
 from datetime import datetime, timezone
 
 from pos_system.utils.precio_usd import cotizacion_valida
@@ -515,7 +517,7 @@ class CotizacionUSD:
                 'User-Agent': 'SistemaPOS/1.0',
                 'Accept': 'application/json',
             })
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with abrir(req, timeout=timeout) as resp:
                 if getattr(resp, 'status', 200) != 200:
                     return None
                 crudo = resp.read(20000)

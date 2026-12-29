@@ -26,6 +26,8 @@ import sys
 import threading
 import urllib.error
 import urllib.request
+
+from pos_system.utils.conexion_segura import abrir
 from datetime import datetime, timedelta
 
 import google.auth.credentials
@@ -146,7 +148,7 @@ class _RemoteToken(google.auth.credentials.Credentials):
 
         with self._lock:
             try:
-                with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT) as resp:
+                with abrir(req, timeout=_HTTP_TIMEOUT) as resp:
                     data = json.loads(resp.read().decode('utf-8'))
             except urllib.error.HTTPError as e:
                 detalle = e.read().decode('utf-8', errors='replace')[:200]
